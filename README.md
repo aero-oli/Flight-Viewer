@@ -1,3 +1,5 @@
+<img src="docs/flight-viewer-logo.png" alt="Flight Viewer logo" width="96" height="96">
+
 # ArduPilot Flight Viewer
 
 Flight Viewer is a Windows 11 x64 quick-view utility for ArduPilot DataFlash BIN files. It shows a local flight path and a compact summary. The grid view works offline.
@@ -41,8 +43,8 @@ cmake -S . -B build/native -G 'Visual Studio 17 2022' -A x64
 cmake --build build/native --config Release
 ctest --test-dir build/native -C Release --output-on-failure
 
-& (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe') /DAppVersion=0.2.0 packaging/FlightViewer.iss
-pwsh -File scripts/windows_smoke.ps1 -Version 0.2.0
+& (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe') /DAppVersion=0.2.1 packaging/FlightViewer.iss
+pwsh -File scripts/windows_smoke.ps1 -Version 0.2.1
 ```
 
 Replace the compiler path if Inno Setup was installed elsewhere. The portable executable is at `build/native/Release/FlightViewer.exe`. The installer goes into `artifacts`. The CMake project version is the release version. A pushed matching `vX.Y.Z` tag builds and tests the distribution, then publishes the installer, portable ZIP and SHA-256 checksums.

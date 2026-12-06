@@ -7,7 +7,7 @@ On Windows 11 build 26300, the actual Details pane displayed the generated fligh
 ## Automated
 
 - CTest checks recognition, corrupt and truncated packets, missing values, dynamic layouts, metric units, GNSS and battery instance separation, and the two native Shell classes. It checks read-only behaviour, bitmap output and stream byte limits.
-- Run `pwsh -File scripts/windows_smoke.ps1 -Version 0.2.0` for portable startup, the ordinary-BIN launch path, per-user install and uninstall, and the default BIN association.
+- Run `pwsh -File scripts/windows_smoke.ps1 -Version 0.2.1` for portable startup, the ordinary-BIN launch path, per-user install and uninstall, and the default BIN association.
 - From an elevated PowerShell on a clean test machine, add `-TestMetadata` to exercise the installed handler through the Windows Shell API. In an isolated CI runner add `-TestConflict` to verify that setup preserves a mock third-party handler. An existing real handler is grounds to skip these two test modes.
 
 ## Interactive Explorer

@@ -24,6 +24,7 @@ OutputDir=..\artifacts
 OutputBaseFilename=FlightViewer-{#AppVersion}-windows-x64-setup
 UninstallDisplayIcon={app}\FlightViewer.exe
 SetupIconFile=flight-viewer.ico
+WizardSmallImageFile=..\docs\flight-viewer-logo.png
 ChangesAssociations=yes
 CloseApplications=no
 Compression=lzma2
