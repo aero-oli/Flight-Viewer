@@ -12,7 +12,7 @@
 namespace flight::maps {
 namespace {
 using Microsoft::WRL::ComPtr;
-constexpr size_t max_png = 512 * 1024;
+constexpr size_t max_tile_bytes = 512 * 1024;
 constexpr size_t stride = tile_size * 4;
 
 double mercator_y(double latitude) {
@@ -25,10 +25,13 @@ struct CacheStream {
     ~CacheStream() { if (handle) UnlockUrlCacheEntryStream(handle, 0); }
 };
 
-Pixels decode_png(std::span<uint8_t> png) {
+}
+
+Pixels decode_tile(std::span<uint8_t> data) {
     constexpr std::array<uint8_t, 8> png_signature{137, 80, 78, 71, 13, 10, 26, 10};
-    if (png.size() < png_signature.size() ||
-        !std::equal(png_signature.begin(), png_signature.end(), png.begin())) return {};
+    const bool png = data.size() >= png_signature.size() && std::ranges::equal(data.first(png_signature.size()), png_signature);
+    const bool jpeg = data.size() >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff;
+    if ((!png && !jpeg) || data.size() > max_tile_bytes) return {};
     ComPtr<IWICImagingFactory> factory;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
                                 IID_PPV_ARGS(&factory)))) return {};
@@ -38,7 +41,7 @@ Pixels decode_png(std::span<uint8_t> png) {
     ComPtr<IWICFormatConverter> converter;
     UINT width = 0, height = 0;
     if (FAILED(factory->CreateStream(&stream)) ||
-        FAILED(stream->InitializeFromMemory(png.data(), static_cast<DWORD>(png.size()))) ||
+        FAILED(stream->InitializeFromMemory(data.data(), static_cast<DWORD>(data.size()))) ||
         FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder)) ||
         FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&width, &height)) ||
         width != tile_size || height != tile_size ||
@@ -49,7 +52,6 @@ Pixels decode_png(std::span<uint8_t> png) {
     if (FAILED(converter->CopyPixels(nullptr, static_cast<UINT>(stride),
                                     static_cast<UINT>(pixels.size()), pixels.data()))) return {};
     return pixels;
-}
 }
 
 Projection::Projection(Coordinates origin)
@@ -63,11 +65,11 @@ double Projection::north(double local_north) const {
 
 int zoom_at(const Projection& projection, double pixels_per_metre) {
     const double level = std::log2(projection.world() * pixels_per_metre / tile_size);
-    return static_cast<int>(std::floor(std::clamp(level, 0.0, 19.0) + 0.5));
+    return static_cast<int>(std::floor(std::clamp(level, 0.0, double(max_tile_zoom)) + 0.5));
 }
 
 std::vector<Tile> cover(const Projection& projection, Bounds bounds, int zoom, size_t limit) {
-    if (zoom < 0 || zoom > 19) return {};
+    if (zoom < 0 || zoom > max_tile_zoom) return {};
     const int count = 1 << zoom;
     const auto col = [&](double east) { return std::clamp(projection.tile_x(east), -2.0, 3.0) * count; };
     const auto row = [&](double north) { return std::clamp(projection.tile_y(north), 0.0, 1.0) * count; };
@@ -88,11 +90,7 @@ std::vector<Tile> cover(const Projection& projection, Bounds bounds, int zoom, s
 }
 
 std::wstring url(Key key) {
-    return std::format(L"https://tile.openstreetmap.org/{}/{}/{}.png", key.zoom, key.x, key.y);
-}
-
-Pixels decode_tile(std::span<uint8_t> png) {
-    return decode_png(png);
+    return std::format(L"https://mt1.google.com/vt/lyrs=y&x={}&y={}&z={}", key.x, key.y, key.zoom);
 }
 
 Pixels cached_tile(Key key) {
@@ -102,11 +100,11 @@ Pixels cached_tile(Key key) {
     DWORD bytes = static_cast<DWORD>(buffer.size());
     const auto address = url(key);
     CacheStream stream{RetrieveUrlCacheEntryStreamW(address.c_str(), entry, &bytes, TRUE, 0)};
-    if (!stream.handle || entry->dwSizeHigh != 0 || entry->dwSizeLow == 0 || entry->dwSizeLow > max_png) return {};
-    std::vector<uint8_t> png(entry->dwSizeLow);
+    if (!stream.handle || entry->dwSizeHigh != 0 || entry->dwSizeLow == 0 || entry->dwSizeLow > max_tile_bytes) return {};
+    std::vector<uint8_t> data(entry->dwSizeLow);
     DWORD read = entry->dwSizeLow;
-    if (!ReadUrlCacheEntryStream(stream.handle, 0, png.data(), &read, 0) || read != png.size()) return {};
-    return decode_png(png);
+    if (!ReadUrlCacheEntryStream(stream.handle, 0, data.data(), &read, 0) || read != data.size()) return {};
+    return decode_tile(data);
 }
 
 }

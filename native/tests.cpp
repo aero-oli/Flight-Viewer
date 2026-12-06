@@ -194,6 +194,8 @@ void map_tests() {
         return tile.bounds.east > tile.bounds.west && tile.bounds.north > tile.bounds.south;
     }), "tile extents in flight coordinates");
     require(maps::cover(projection, {-1e6, -1e6, 1e6, 1e6}, 19, 48).empty(), "bounded tile viewport");
+    require(maps::url({22, 17, 35}) == L"https://mt1.google.com/vt/lyrs=y&x=17&y=35&z=22", "Google Hybrid tile address");
+    require(maps::zoom_at(projection, 1e9) == maps::max_tile_zoom, "overzoom uses the highest available tile level");
 }
 
 void handler_tests(const wchar_t* path, const Bytes& sample) {

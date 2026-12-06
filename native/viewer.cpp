@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -29,6 +30,7 @@ constexpr int open_id = 101, view_id = 102, fit_id = 103, flight_id = 104, map_i
 constexpr UINT_PTR map_timer = 1;
 
 struct Close { void operator()(void* handle) const { CloseHandle(handle); } };
+struct ProjectedPoint { double x, y; };
 
 size_t read_file(void* file, std::span<uint8_t> out) {
     DWORD read = 0;
@@ -135,8 +137,9 @@ struct Viewer {
     bool map_waiting = false, map_settled = false, thumbnail_requested = false;
     bool io_error = false, quiet = false;
     bool spatial = false, rotate = false, dragging = false, fitting = true;
-    float zoom = 1, yaw = -0.62f, tilt = 0.69f, pan_x = 0, pan_y = 0;
-    float origin_x = 0, origin_y = 0, scale = 1;
+    double zoom = 1, pan_x = 0, pan_y = 0;
+    float yaw = -0.62f, tilt = 0.69f;
+    double origin_x = 0, origin_y = 0, scale = 1;
     float base_x = 0, base_y = 0, min_height = 0, max_height = 0;
     POINT mouse{};
     RECT canvas{};
@@ -413,14 +416,14 @@ struct Viewer {
         }
     }
 
-    D2D1_POINT_2F project(float east, float north, float h) const {
-        if (!spatial) return Point2F(east, -north);
+    ProjectedPoint project(double east, double north, double h) const {
+        if (!spatial) return {east, -north};
         const float sin_yaw = std::sin(yaw), cos_yaw = std::cos(yaw);
-        const float y = sin_yaw * east + cos_yaw * north;
-        return Point2F(cos_yaw * east - sin_yaw * north, -std::sin(tilt) * y - std::cos(tilt) * h);
+        const double y = sin_yaw * east + cos_yaw * north;
+        return {cos_yaw * east - sin_yaw * north, -std::sin(tilt) * y - std::cos(tilt) * h};
     }
 
-    D2D1_POINT_2F project(const flight::Point& p) const {
+    ProjectedPoint project(const flight::Point& p) const {
         return project(p.east - base_x, p.north - base_y, std::isfinite(p.height) ? p.height : 0.0f);
     }
 
@@ -430,7 +433,7 @@ struct Viewer {
         base_x = path.front().east;
         base_y = path.front().north;
         auto first = project(path.front());
-        float left = first.x, right = first.x, top = first.y, bottom = first.y;
+        double left = first.x, right = first.x, top = first.y, bottom = first.y;
         for (const auto& p : path) {
             const auto v = project(p);
             left = std::min(left, v.x);
@@ -440,9 +443,9 @@ struct Viewer {
         }
         origin_x = (left + right) * 0.5f;
         origin_y = (top + bottom) * 0.5f;
-        scale = std::min((area.right - area.left - 74) / std::max(8.0f, right - left),
-                         (area.bottom - area.top - 90) / std::max(8.0f, bottom - top));
-        scale = std::max(1e-7f, scale);
+        scale = std::min((area.right - area.left - 74) / std::max(8.0, right - left),
+                         (area.bottom - area.top - 90) / std::max(8.0, bottom - top));
+        scale = std::max(1e-7, scale);
         fitting = false;
     }
 
@@ -452,22 +455,22 @@ struct Viewer {
     }
 
     template<class Screen>
-    bool draw_map(D2D1_RECT_F area, float ratio, float center_x, float center_y, const Screen& screen) {
+    bool draw_map(D2D1_RECT_F area, double ratio, double center_x, double center_y, const Screen& screen) {
         const auto ground = [&](float sx, float sy) {
             const auto x = (sx - center_x) / ratio + origin_x;
             const auto y = (sy - center_y) / ratio + origin_y;
-            if (!spatial) return Point2F(x + base_x, -y + base_y);
+            if (!spatial) return std::pair{x + base_x, -y + base_y};
             const auto north = -y / std::sin(tilt);
-            return Point2F(std::cos(yaw) * x + std::sin(yaw) * north + base_x,
-                           -std::sin(yaw) * x + std::cos(yaw) * north + base_y);
+            return std::pair{std::cos(yaw) * x + std::sin(yaw) * north + base_x,
+                             -std::sin(yaw) * x + std::cos(yaw) * north + base_y};
         };
-        auto first = ground(area.left, area.top);
-        maps::Bounds bounds{first.x, first.y, first.x, first.y};
-        for (const auto p : {ground(area.right, area.top), ground(area.left, area.bottom), ground(area.right, area.bottom)}) {
-            bounds.west = std::min(bounds.west, double(p.x));
-            bounds.east = std::max(bounds.east, double(p.x));
-            bounds.south = std::min(bounds.south, double(p.y));
-            bounds.north = std::max(bounds.north, double(p.y));
+        const auto [first_x, first_y] = ground(area.left, area.top);
+        maps::Bounds bounds{first_x, first_y, first_x, first_y};
+        for (const auto& [x, y] : {ground(area.right, area.top), ground(area.left, area.bottom), ground(area.right, area.bottom)}) {
+            bounds.west = std::min(bounds.west, x);
+            bounds.east = std::max(bounds.east, x);
+            bounds.south = std::min(bounds.south, y);
+            bounds.north = std::max(bounds.north, y);
         }
         std::vector<maps::Tile> tiles;
         for (int z = maps::zoom_at(*map_projection, ratio * dpi / 96); z >= 0 && tiles.empty(); --z) {
@@ -477,7 +480,7 @@ struct Viewer {
         bool drawn = false;
         for (const auto& tile : tiles) {
             const auto to_screen = [&](double east, double north) {
-                return screen(project(static_cast<float>(east - base_x), static_cast<float>(north - base_y), 0));
+                return screen(project(east - base_x, north - base_y, 0));
             };
             const auto [west, south, east, north] = tile.bounds;
             const auto tl = to_screen(west, north), tr = to_screen(east, north);
@@ -513,31 +516,36 @@ struct Viewer {
             return;
         }
         if (fitting) fit_camera(area);
-        const float ratio = scale * zoom;
-        const float center_x = (area.left + area.right) * 0.5f + pan_x;
-        const float center_y = (area.top + area.bottom) * 0.5f + pan_y;
-        const auto screen = [&](D2D1_POINT_2F p) {
-            return Point2F(center_x + (p.x - origin_x) * ratio, center_y + (p.y - origin_y) * ratio);
+        const double ratio = scale * zoom;
+        const double center_x = (area.left + area.right) * 0.5 + pan_x;
+        const double center_y = (area.top + area.bottom) * 0.5 + pan_y;
+        const auto screen = [&](ProjectedPoint p) {
+            const auto to_float = [](double value) {
+                constexpr double limit = 1.0 / std::numeric_limits<float>::epsilon();
+                return static_cast<float>(std::clamp(value, -limit, limit));
+            };
+            return Point2F(to_float(center_x + (p.x - origin_x) * ratio),
+                           to_float(center_y + (p.y - origin_y) * ratio));
         };
 
         // Small, scale-dependent grid in the horizontal plane.
-        const float target = 72 / ratio;
-        const float power = std::pow(10.0f, std::floor(std::log10(target)));
-        const float step = (target / power > 5 ? 10 : target / power > 2 ? 5 : 2) * power;
+        const double target = 72 / ratio;
+        const double power = std::pow(10.0, std::floor(std::log10(target)));
+        const double step = (target / power > 5 ? 10 : target / power > 2 ? 5 : 2) * power;
         const float tx = (area.left + area.right) * 0.5f;
         const float ty = (area.top + area.bottom) * 0.5f;
-        const float span = 2 * std::max(area.right - area.left, area.bottom - area.top) / ratio;
-        const float x = (tx - center_x) / ratio + origin_x;
-        const float y = (ty - center_y) / ratio + origin_y;
-        const float north = spatial ? -y / std::sin(tilt) : -y;
-        const float east = spatial ? std::cos(yaw) * x + std::sin(yaw) * north : x;
-        const float n = spatial ? -std::sin(yaw) * x + std::cos(yaw) * north : north;
-        const float first_e = std::floor(east / step) * step;
-        const float first_n = std::floor(n / step) * step;
-        const auto count = static_cast<int>(std::min(96.0f, std::ceil(span / step)));
+        const double span = 2 * std::max(area.right - area.left, area.bottom - area.top) / ratio;
+        const double x = (tx - center_x) / ratio + origin_x;
+        const double y = (ty - center_y) / ratio + origin_y;
+        const double north = spatial ? -y / std::sin(tilt) : -y;
+        const double east = spatial ? std::cos(yaw) * x + std::sin(yaw) * north : x;
+        const double n = spatial ? -std::sin(yaw) * x + std::cos(yaw) * north : north;
+        const double first_e = std::floor(east / step) * step;
+        const double first_n = std::floor(n / step) * step;
+        const auto count = static_cast<int>(std::min(96.0, std::ceil(span / step)));
         brush->SetColor(ColorF(0xdbe5ec));
         for (int i = -count; i <= count; ++i) {
-            const float e = first_e + i * step, nn = first_n + i * step;
+            const auto e = first_e + i * step, nn = first_n + i * step;
             surface->DrawLine(screen(project(e, n - span, 0)), screen(project(e, n + span, 0)), brush.Get());
             surface->DrawLine(screen(project(east - span, nn, 0)), screen(project(east + span, nn, 0)), brush.Get());
         }
@@ -572,7 +580,7 @@ struct Viewer {
         brush->SetColor(ColorF(0x3d5363));
         const float sy = area.bottom - 24;
         const float sx = area.left + 13;
-        const float length = step * ratio;
+        const auto length = static_cast<float>(step * ratio);
         surface->DrawLine(Point2F(sx, sy), Point2F(sx + length, sy), brush.Get(), 1.6f);
         for (const float end : {sx, sx + length}) {
             surface->DrawLine(Point2F(end, sy - 4), Point2F(end, sy + 4), brush.Get(), 1.6f);
@@ -592,7 +600,7 @@ struct Viewer {
             const auto to_px = [&](float v) { return static_cast<LONG>(std::lround(v * dpi / 96)); };
             map_credit = {to_px(box.left), to_px(box.top), to_px(box.right), to_px(box.bottom)};
         } else if (map_projection) {
-            label(map_settled || map_view.empty() ? L"Street map unavailable" : L"Loading street map…",
+            label(map_settled || map_view.empty() ? L"Map background unavailable" : L"Loading map background…",
                   RectF(sx, area.top + 28, area.right - 8, area.top + 48), caption.Get());
         }
     }
@@ -724,12 +732,19 @@ struct Viewer {
             POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
             ScreenToClient(hwnd, &p);
             if (PtInRect(&canvas, p) && !points().empty()) {
-                const float before = zoom;
-                zoom = std::clamp(zoom * std::pow(1.2f, GET_WHEEL_DELTA_WPARAM(w) / 120.0f), 0.10f, 100.0f);
+                const double factor = std::pow(1.2, GET_WHEEL_DELTA_WPARAM(w) / 120.0);
+                const double next = zoom * factor;
                 const float cx = dp((canvas.left + canvas.right) / 2);
                 const float cy = dp((canvas.top + canvas.bottom) / 2);
-                pan_x += (dp(p.x) - cx - pan_x) * (1 - zoom / before);
-                pan_y += (dp(p.y) - cy - pan_y) * (1 - zoom / before);
+                const double x = (dp(p.x) - cx - pan_x) * (1 - factor) + pan_x;
+                const double y = (dp(p.y) - cy - pan_y) * (1 - factor) + pan_y;
+                const double ratio = scale * next;
+                // Protect the renderer at the edges of its numeric range, independent of tile zoom.
+                if (ratio < std::numeric_limits<float>::min() || ratio > std::numeric_limits<float>::max() ||
+                    !std::isfinite(x) || !std::isfinite(y)) return 0;
+                zoom = next;
+                pan_x = x;
+                pan_y = y;
                 InvalidateRect(hwnd, &canvas, FALSE);
             }
             return 0;

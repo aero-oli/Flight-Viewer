@@ -172,7 +172,7 @@ HBITMAP draw(std::span<const flight::Point> path, const std::optional<flight::Co
         SetBkMode(dc, OPAQUE);
         const auto font = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
         RECT attribution{2, 1, size - 2, 17};
-        DrawTextW(dc, size >= 175 ? maps::credit : L"© OpenStreetMap", -1, &attribution, DT_RIGHT | DT_SINGLELINE);
+        DrawTextW(dc, maps::credit, -1, &attribution, DT_RIGHT | DT_SINGLELINE);
         SelectObject(dc, font);
     }
 

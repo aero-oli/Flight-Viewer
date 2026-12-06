@@ -28,7 +28,9 @@ The installer preserves the default BIN application and icon. Windows associates
 
 ## Add a map background
 
-Turn on **Online map** in Quick View for a street map in 2D or 3D. The map uses OpenStreetMap Standard tiles and needs no key or account. Quick View requests tiles for the visible area and Windows caches the tile images. The flight log stays on your computer. [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/)
+Turn on **Online map** in Quick View for Google Hybrid satellite imagery with road and place labels. Quick View requests tiles for the visible area and Windows caches the tile images. The flight log stays on your computer.
+
+Zooming past the highest available tile level enlarges the map and trajectory without adding imagery detail. **Fit** resets the view.
 
 With Explorer integration installed, enable **Online map** for the flight in Quick View once and let the tiles load. Quick View requests a thumbnail refresh. Explorer uses any matching tiles in the Windows cache and falls back to the grid where tiles are missing. Explorer never fetches tiles from the network.
 
@@ -43,8 +45,8 @@ cmake -S . -B build/native -G 'Visual Studio 17 2022' -A x64
 cmake --build build/native --config Release
 ctest --test-dir build/native -C Release --output-on-failure
 
-& (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe') /DAppVersion=0.2.2 packaging/FlightViewer.iss
-pwsh -File scripts/windows_smoke.ps1 -Version 0.2.2
+& (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe') /DAppVersion=0.2.3 packaging/FlightViewer.iss
+pwsh -File scripts/windows_smoke.ps1 -Version 0.2.3
 ```
 
 Replace the compiler path if Inno Setup was installed elsewhere. The portable executable is at `build/native/Release/FlightViewer.exe`. The installer goes into `artifacts`. The CMake project version is the release version. A pushed matching `vX.Y.Z` tag builds and tests the distribution, then publishes the installer, portable ZIP and SHA-256 checksums.

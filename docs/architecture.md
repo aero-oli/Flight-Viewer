@@ -27,6 +27,6 @@ The separate thumbnail COM class in the same DLL uses `IThumbnailProvider` and `
 
 ## Street map
 
-Quick View requests OpenStreetMap Standard PNG tiles only for the current viewport after the user enables **Online map** for that log. A worker keeps HTTPS requests and decoding off the UI thread. WinINet handles HTTP cache directives. The renderer shares the Web Mercator projection and tile bounds with the Explorer thumbnail. The flight path stays above the background and its metrics still use the original local flight coordinates. [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/)
+Quick View requests Google Hybrid tiles only for the current viewport after the user enables **Online map** for that log. A worker keeps HTTPS requests and JPEG or PNG decoding off the UI thread. WinINet handles HTTP cache directives. The renderer shares the Web Mercator projection and tile bounds with the Explorer thumbnail. The flight path stays above the background and its metrics still use the original local flight coordinates.
 
 References [Microsoft Property Handler initialisation](https://learn.microsoft.com/en-us/windows/win32/properties/building-property-handlers-property-handlers), [property lists](https://learn.microsoft.com/en-us/windows/win32/properties/building-property-handlers-property-lists) and [schema registration](https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-psregisterpropertyschema).

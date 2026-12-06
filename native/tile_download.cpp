@@ -35,15 +35,15 @@ Fetched fetch(HINTERNET session, Key key) {
     if (status != 200) return {{}, true, status == 403 || status == 429};
 
     std::array<uint8_t, 16384> chunk;
-    std::vector<uint8_t> png;
+    std::vector<uint8_t> data;
     for (;;) {
         DWORD read = 0;
         if (!InternetReadFile(response.get(), chunk.data(), static_cast<DWORD>(chunk.size()), &read)) return {{}, true, false};
         if (!read) break;  // WinINet commits a cache entry after the body reaches EOF.
-        if (png.size() + read > 512 * 1024) return {{}, true, false};
-        png.insert(png.end(), chunk.begin(), chunk.begin() + read);
+        if (data.size() + read > 512 * 1024) return {{}, true, false};
+        data.insert(data.end(), chunk.begin(), chunk.begin() + read);
     }
-    return {decode_tile(png), false, false};
+    return {decode_tile(data), false, false};
 }
 
 void refresh_thumbnail(const std::wstring& path) {

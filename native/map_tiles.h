@@ -6,9 +6,10 @@
 namespace flight::maps {
 
 inline constexpr int tile_size = 256;
+inline constexpr int max_tile_zoom = 22;
 inline constexpr double latitude_limit = 85.0511287798066;
-inline constexpr wchar_t credit[] = L"© OpenStreetMap contributors";
-inline constexpr wchar_t copyright_url[] = L"https://www.openstreetmap.org/copyright";
+inline constexpr wchar_t credit[] = L"© Google Maps";
+inline constexpr wchar_t copyright_url[] = L"https://www.google.com/maps";
 
 struct Bounds {
     double west, south, east, north;
@@ -37,7 +38,7 @@ int zoom_at(const Projection& projection, double pixels_per_metre);
 std::vector<Tile> cover(const Projection& projection, Bounds bounds, int zoom, size_t limit);
 std::wstring url(Key key);
 using Pixels = std::vector<uint8_t>;
-Pixels decode_tile(std::span<uint8_t> png);
+Pixels decode_tile(std::span<uint8_t> data);
 
 // Local Windows URL cache only. Safe to call from the thumbnail provider.
 Pixels cached_tile(Key key);
