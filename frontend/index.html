@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>ArduPilot Flight Viewer</title>
+</head>
+<body>
+  <header class="toolbar">
+    <div class="identity"><span class="brand-icon" aria-hidden="true">↗</span><div><strong>ArduPilot Flight Viewer</strong><span id="file-name">No flight log open</span></div></div>
+    <div class="toolbar-actions">
+      <span class="privacy" id="privacy"><i></i> Offline</span>
+      <button id="open" class="primary" title="Open a DataFlash file (Ctrl/⌘+O)">Open log</button>
+      <button id="export" title="Export the selected flight" disabled>Export</button>
+      <button id="settings" class="icon-button" aria-label="Settings" title="Settings">⚙</button>
+    </div>
+  </header>
+
+  <main id="workspace" class="workspace">
+    <section class="map-panel" aria-label="Flight map">
+      <div id="map"></div>
+      <div class="map-toolbar" id="map-tools" hidden>
+        <div class="segmented"><button id="map-2d" aria-pressed="true">2D</button><button id="map-3d" aria-pressed="false">3D</button></div>
+        <label><span class="sr-only">Map layer</span><select id="base-layer" title="Map layer"><option value="grid">Grid</option></select></label>
+        <label><span class="sr-only">Colour trajectory by</span><select id="colour" title="Colour trajectory by">
+          <option value="alt">Altitude</option><option value="speed">Ground speed</option><option value="climb">Vertical speed</option>
+          <option value="mode">Flight mode</option><option value="fix">GNSS fix</option><option value="battery">Battery voltage</option><option value="time">Elapsed time</option>
+        </select></label>
+        <button id="fit" title="Fit flight (F)">Fit flight</button>
+        <button id="layers" title="Trajectory layers" aria-expanded="false">Layers</button>
+        <div id="layer-options" class="layer-options" hidden>
+          <label><input type="checkbox" id="raw"> Raw GNSS</label>
+          <label><input type="checkbox" id="projection"> Ground projection</label>
+          <label><input type="checkbox" id="markers" checked> Event markers</label>
+          <label><input type="checkbox" id="directions" checked> Flight direction</label>
+          <label id="terrain-option" hidden><input type="checkbox" id="terrain"> Local terrain</label>
+        </div>
+      </div>
+      <div id="welcome" class="welcome"><div class="welcome-inner">
+        <div class="welcome-icon" aria-hidden="true">↗</div>
+        <h1>Open a flight log</h1>
+        <p>Drop an ArduPilot DataFlash .BIN here or select a file to inspect its route, telemetry and events.</p>
+        <button id="welcome-open" class="primary">Choose a BIN file</button>
+      </div></div>
+      <div id="load" class="load" role="status" hidden><div class="load-title"><strong id="load-label"></strong><button id="cancel">Cancel</button></div><progress id="progress" max="1" value="0"></progress></div>
+      <div id="map-footer" class="map-footer" hidden>
+        <div id="map-source" class="map-source"></div><div id="legend" class="legend"></div>
+      </div>
+      <div id="map-alert" class="map-alert" role="status" hidden></div>
+    </section>
+
+    <div id="rail-split" class="rail-split" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize flight inspector"></div>
+    <aside class="inspector" id="inspector">
+      <div class="section-heading"><h2>Flight overview</h2><button id="collapse" class="quiet" title="Toggle flight inspector" aria-expanded="true">Hide</button></div>
+      <div id="inspector-body" class="inspector-body">
+        <div id="empty-inspector"><p>Flight statistics and playback values appear here when a log is open.</p></div>
+        <div id="flight-detail" hidden>
+          <label class="field"><span>Interval</span><select id="flight"></select></label>
+          <div id="identity-data" class="identity-data"></div>
+          <div id="warnings" class="warnings" hidden></div>
+          <dl id="metrics" class="metrics"></dl>
+          <section class="now"><div class="section-heading"><h3>Playback</h3><span id="mode-pill" class="mode-pill">Unknown</span></div><dl id="live" class="live"></dl></section>
+          <details><summary>Performance and positions</summary><dl id="performance" class="detail-list"></dl></details>
+          <details><summary>Flight modes</summary><dl id="mode-details" class="detail-list"></dl></details>
+          <details><summary>Battery and GNSS</summary><div id="sensors"></div></details>
+          <details><summary>Log information</summary><dl id="log-info" class="detail-list"></dl></details>
+        </div>
+      </div>
+    </aside>
+
+    <section id="timeline" class="timeline" aria-label="Flight playback">
+      <div class="timeline-top">
+        <div class="playback-tools">
+          <button id="play" class="play" disabled aria-label="Play" title="Play or pause (Space)">▶</button>
+          <label><span class="sr-only">Playback speed</span><select id="speed" title="Playback speed">
+            <option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option>
+          </select></label>
+          <output id="time-readout">00:00 / 00:00</output>
+          <span id="absolute-time"></span>
+        </div>
+        <div class="tabs" aria-label="Analysis panels">
+          <button data-tab="graphs" aria-expanded="false" disabled>Graphs</button><button data-tab="events" aria-expanded="false" disabled>Events</button>
+          <button data-tab="parameters" aria-expanded="false" disabled>Parameters</button><button data-tab="messages" aria-expanded="false" disabled>Messages</button>
+        </div>
+      </div>
+      <div id="scrubber-area" class="scrubber-area">
+        <div id="mode-segments" class="mode-segments"></div><div id="event-ticks" class="event-ticks"></div>
+        <input id="scrub" type="range" aria-label="Playback time" min="0" max="1" step="any" value="0" disabled>
+      </div>
+      <div class="time-labels" id="time-labels"><span>00:00</span><span>00:00</span></div>
+      <div id="analysis" class="analysis" hidden>
+        <section id="graphs-panel" aria-label="Graphs" hidden>
+          <div class="panel-tools"><label>Metric <select id="graph-metric"></select></label><span>Scroll to zoom · drag the range bar to pan · click to seek</span></div>
+          <div id="chart" role="img" aria-label="Telemetry plotted against elapsed log time"></div>
+        </section>
+        <section id="events-panel" aria-label="Flight events" hidden>
+          <div class="panel-tools"><label><span class="sr-only">Search events</span><input id="event-query" type="search" placeholder="Search events"></label>
+            <label>Severity <select id="severity"><option value="">All</option><option>info</option><option>warning</option><option>error</option></select></label>
+            <label>Type <select id="event-type"><option value="">All</option></select></label></div><div id="event-table" class="table-scroll"></div>
+        </section>
+        <section id="parameters-panel" aria-label="Logged parameters" hidden>
+          <div class="panel-tools"><label><span class="sr-only">Search parameters</span><input id="parameter-query" type="search" placeholder="Search parameters"></label></div><div id="parameter-table" class="table-scroll"></div>
+        </section>
+        <section id="messages-panel" aria-label="Discovered messages" hidden>
+          <div class="panel-tools"><label><span class="sr-only">Search messages</span><input id="message-query" type="search" placeholder="Search message names and fields"></label></div><div id="message-table" class="table-scroll"></div>
+        </section>
+      </div>
+    </section>
+  </main>
+  <footer class="statusbar"><span id="status" role="status">Ready</span><span id="version"></span></footer>
+
+  <dialog id="settings-dialog">
+    <form method="dialog" class="dialog-heading"><h2>Settings</h2><button aria-label="Close settings">×</button></form>
+    <label class="settings-row">Appearance <select id="theme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
+    <label class="settings-row"><span>Online street imagery<small>OpenStreetMap receives the requested tile coordinates. Off by default.</small></span><input id="online" type="checkbox"></label>
+    <div class="settings-group"><h3>Local map layers</h3><p>Choose folders for XYZ imagery or quantized-mesh terrain. Enter attribution supplied by the map provider.</p><div id="local-maps"></div></div>
+  </dialog>
+  <dialog id="export-dialog">
+    <form method="dialog" class="dialog-heading"><h2>Export selection</h2><button aria-label="Close export">×</button></form>
+    <label class="settings-row">Format <select id="export-format"><option value="kml">KML trajectory</option><option value="geojson">GeoJSON trajectory</option><option value="csv">CSV data</option><option value="json">JSON statistics</option><option value="html">HTML report</option></select></label>
+    <label id="csv-picker" class="settings-row" hidden>Data <select id="csv-series"></select></label>
+    <div class="dialog-actions"><button id="export-confirm" class="primary">Save as…</button></div>
+  </dialog>
+  <script type="module" src="/src/app.ts"></script>
+</body>
+</html>
