@@ -126,6 +126,7 @@ class Messages:
         self.homes: list[tuple[float, float, float, float | None]] = []
         self.arm: list[tuple[float, bool]] = []
         self.air: list[tuple[float, bool]] = []
+        self.plane_status: list[tuple[float, dict]] = []
         self.events: list[dict[str, Any]] = []
         self.parameters: dict[str, list[dict]] = defaultdict(list)
         self.mode_records: dict[float, tuple[int | None, str, dict]] = {}
@@ -253,6 +254,8 @@ class Messages:
         elif name == "CTUN" and (height := number(row, "Alt")) is not None:
             if self.vehicle == "Copter":
                 self.altitude.add(time, height)
+        elif name == "STAT" and "isFlying" in row:
+            self.plane_status.append((time, row))
         elif name == "TERR":
             self.terrain.add(time, number(row, "CHeight") if number(row, "Status") == 2 else None)
         elif name == "MODE":

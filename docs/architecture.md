@@ -24,15 +24,31 @@ Core field definitions and units come from the [Copter logging reference](https:
 | Signal | Method and availability |
 | --- | --- |
 | Time | Valid onboard TimeUS or legacy TimeMS establishes elapsed time. Valid GNSS fixes with a full GPS week and time-of-week anchor UTC using historical leap seconds. Conflicting anchors are reported. Truncated ten-bit week values and the unrepresentable UTC leap second are ignored. File modification time is unused. |
-| Armed / airborne | ARM and legacy EV 10/11 identify arming. EV 28/18 identify airborne and landing where the firmware supplies them. A Copter log can use sustained CTUN relative altitude as an explicitly labelled inference within an armed interval. Incomplete ends are reported as bounds. A single armed session can contain multiple flights. Modes alone do not prove flight. |
+| Armed / airborne | ARM and legacy EV 10/11 identify arming. EV 28/18 identify airborne and landing where the firmware supplies them. Plane uses the recorded `STAT.isFlying` estimate when those events are absent. A Copter log can use sustained CTUN relative altitude as an explicitly labelled inference within an armed interval. Incomplete ends are reported as bounds. A single armed session can contain multiple flights. Modes alone do not prove flight. |
 | Distance / speed | Haversine distance integrates contiguous horizontal edges of the best available position stream. Invalid coordinates, five-second gaps, isolated spikes and jumps break edges. Maximum distance from home uses logged AHRS home, including changes. Ground speed favours the selected receiver and falls back to position-derived speed. Time-weighted averages omit gaps and invalid pairs. |
-| Altitude | POS Alt and GPS Alt are treated as MSL. RelHomeAlt is relative to AHRS home. Logged home MSL permits a fallback calculation for relative altitude. Relative origin, AGL and MSL are distinct. The 3D aircraft height is WGS84 ellipsoid height from EGM96 unless the receiver reports an ellipsoid height directly. EGM96 is an approximation if the receiver uses another vertical datum. |
+| Altitude | POS Alt and GPS Alt are treated as MSL. RelHomeAlt is relative to AHRS home. Logged home MSL permits a fallback calculation for relative altitude. Healthy TERR CHeight is recorded separately as AGL. Relative origin, AGL and MSL are distinct. The 3D aircraft height is WGS84 ellipsoid height from EGM96 unless the receiver reports an ellipsoid height directly. EGM96 is an approximation if the receiver uses another vertical datum. |
 | GNSS | Each discovered receiver gets its own track and quality series. Firmware use flags take precedence in selecting the primary receiver. Fix-time percentages use airborne time where available and selected time otherwise. Coverage can fall short of 100% when samples are absent. RTK float and fixed mean an observed state in the interval. |
 | Battery | Each BAT instance retains voltage, current and firmware counters. Capacity and energy add nonnegative changes between available counter samples, treating decreases as resets. No Wh is invented for older firmware that omits it. |
 | Events and parameters | Structured evidence retains the original fields. Some MSG severities are inferred from the text and are identified as such. Parameter history lists distinct logged values and defaults. |
 | Exports | GeoJSON follows RFC 7946 longitude/latitude and optional ellipsoid metres. KML absolute altitudes use MSL and timed tracks when possible. CSV columns name units and include elapsed and UTC time. JSON and HTML report scope and distinguish missing fields. |
 
 DataFlash has no per-packet integrity checksum. A well-formed damaged payload can pass validation. Treat diagnosed corruption or sparse data as a reason to inspect the original before relying on a statistic. This is an offline analysis utility.
+
+## Observed development benchmarks
+
+Single-process measurements on Apple Silicon macOS for the initial release. The
+public [ArduPilot AutoTest](https://autotest.ardupilot.org/) files are simulator
+output. The larger synthetic test is dominated by ignored high-rate IMU packets.
+
+| Input | Size | Packets | Analysis time | Peak process RSS |
+| --- | ---: | ---: | ---: | ---: |
+| ArduCopter Landing | 2.16 MiB | 54,134 | 0.123 s | 56.5 MiB |
+| ArduPlane AutoLandMode | 4.72 MiB | 116,688 | 0.174 s | 57.3 MiB |
+| Synthetic IMU stress log | 116.87 MiB | 3,501,289 | 2.401 s | 44.8 MiB |
+
+A cold native macOS launch through rendering a synthetic Unicode-path flight
+took 2.46 seconds. Measurements vary with hardware, WebView startup and the
+proportion of retained telemetry.
 
 ## Reproduce a benchmark
 

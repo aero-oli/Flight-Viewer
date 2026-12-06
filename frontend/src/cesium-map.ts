@@ -1,8 +1,9 @@
 import {
   BillboardCollection, BoundingSphere, Cartesian2, Cartesian3, Cartographic, CesiumTerrainProvider,
-  CesiumWidget, Color, EllipsoidTerrainProvider, GridImageryProvider, HeadingPitchRange, ImageryLayer,
+  CesiumWidget, Color, EllipsoidTerrainProvider, GeometryInstance, GridImageryProvider, GroundPolylineGeometry,
+  GroundPolylinePrimitive, HeadingPitchRange, ImageryLayer,
   LabelCollection, LabelStyle, Math as CesiumMath, Material, Matrix4, PolylineCollection, Rectangle,
-  PerspectiveFrustum, SceneMode, ScreenSpaceEventHandler, ScreenSpaceEventType, UrlTemplateImageryProvider, VerticalOrigin,
+  PerspectiveFrustum, PolylineMaterialAppearance, SceneMode, ScreenSpaceEventHandler, ScreenSpaceEventType, UrlTemplateImageryProvider, VerticalOrigin,
 } from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import type { Point, Preferences } from './model';
@@ -49,6 +50,7 @@ export class Globe {
   private is3d = false;
   private terrainVersion = 0;
   private fitted = true;
+  private projected?: GroundPolylinePrimitive;
 
   constructor(root: HTMLElement, private seek: (time: number) => void, private notify: (message: string) => void) {
     this.widget = new CesiumWidget(root, {
@@ -87,18 +89,18 @@ export class Globe {
     }, ScreenSpaceEventType.LEFT_CLICK);
   }
 
-  private line(route: Route[], width: number, projection = false): void {
+  private line(route: Route[], width: number): void {
     let run: Cartesian3[] = [], lastColour = '', previous: Point | undefined;
     const flush = () => {
       if (run.length > 1) this.routes.add({positions:run,width,
         material:Material.fromType('Color',{color:color(lastColour)})});
     };
     for (const edge of route) {
-      const shade = projection ? '#586d7e' : edge.colour;
+      const shade = edge.colour;
       if (shade !== lastColour || edge.a !== previous) {
-        flush(); run = [coordinates(edge.a,projection)]; lastColour = shade;
+        flush(); run = [coordinates(edge.a)]; lastColour = shade;
       }
-      run.push(coordinates(edge.b,projection));
+      run.push(coordinates(edge.b));
       previous = edge.b;
     }
     flush();
@@ -113,7 +115,24 @@ export class Globe {
     this.pins.removeAll();
     this.arrows.removeAll();
     this.labels.removeAll();
-    if (this.is3d && data.projection) this.line(data.edges,2,true);
+    if (this.projected) {
+      scene.groundPrimitives.remove(this.projected);
+      this.projected = undefined;
+    }
+    if (this.is3d && data.projection && GroundPolylinePrimitive.isSupported(scene)) {
+      const lines: Cartesian3[][] = [];
+      let last: Point | undefined;
+      for (const edge of data.edges) {
+        if (last !== edge.a) lines.push([coordinates(edge.a,true)]);
+        lines.at(-1)!.push(coordinates(edge.b,true));
+        last = edge.b;
+      }
+      if (lines.length) this.projected = scene.groundPrimitives.add(new GroundPolylinePrimitive({
+        geometryInstances:lines.map(positions=>new GeometryInstance({geometry:new GroundPolylineGeometry({positions,width:2})})),
+        appearance:new PolylineMaterialAppearance({material:Material.fromType('Color',{color:color(data.light?'#3c5267':'#90a5b9')})}),
+        allowPicking:false,
+      }));
+    }
     this.line(data.raw,1.6);
     this.line(data.edges,3.5);
     if (data.points.length === 1) this.pins.add({image:glyph('#71d8bf','pin'),position:coordinates(data.points[0]),scale:.65});

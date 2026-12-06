@@ -166,7 +166,7 @@ function renderTime(): void {
   const live:[string,string][]=[
     ['Above home',metric(point?.[4],'m')],['Ground speed',metric(velocity?.[1],'m/s')],
     ['Vertical speed',metric(velocity?.[2],'m/s')],['Voltage',metric(battery?.[1],'V',2)],
-    ['Heading',yaw==null?'—':metric((yaw*180/Math.PI+360)%360,'°',0)],['GNSS fix',gps?.[1]==null?'—':fixes[gps[1]]??String(gps[1])],
+    ['Heading',yaw==null?'—':metric((yaw*180/Math.PI+360)%360,'°',0)],['Current',metric(battery?.[2],'A')],['GNSS fix',gps?.[1]==null?'—':fixes[gps[1]]??String(gps[1])],
   ];
   const stamp=JSON.stringify([readout,mode,live]);
   if (stamp===lastReadout) return;

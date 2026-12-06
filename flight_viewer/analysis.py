@@ -178,8 +178,38 @@ def _windows(armed: list[Interval], airborne: list[Interval]):
 
 
 def _normalise(messages: Messages, offset: float, duration: float, warnings: list[str]):
-    armed = intervals([(t - offset, active) for t, active in messages.arm], duration, "ARM / EV")
-    air = intervals([(t - offset, active) for t, active in messages.air], duration, "logged EV")
+    arm_changes = messages.arm
+    air_changes = messages.air
+    arm_source, air_source = "ARM / EV", "logged EV"
+    if messages.vehicle == "Plane" and messages.plane_status:
+        if not arm_changes:
+            arm_changes = [
+                (time, bool(row["Armed"]))
+                for time, row in messages.plane_status
+                if row.get("Armed") in (0, 1)
+            ]
+            arm_source = "Plane STAT.Armed"
+        if not air_changes:
+            air_source = "Plane STAT.isFlying estimate"
+            air_changes = []
+            last = None
+            for time, row in sorted(messages.plane_status, key=lambda item: item[0]):
+                active = row.get("isFlying")
+                if active not in (0, 1) or active == last:
+                    continue
+                air_changes.append((time, bool(active)))
+                if last is not None:
+                    kind, label = (
+                        ("take-off", "Aircraft reported flying")
+                        if active
+                        else ("landing", "Aircraft reported on ground")
+                    )
+                    messages.event(time, kind, label, row, source=air_source)
+                last = active
+            if air_changes and air_changes[0][1]:
+                warnings.append("Plane was already flying at the first status sample.")
+    armed = intervals([(t - offset, active) for t, active in arm_changes], duration, arm_source)
+    air = intervals([(t - offset, active) for t, active in air_changes], duration, air_source)
     # A disarm is a bound on a logged open airborne interval, not a recorded landing.
     clipped = []
     for item in air:
@@ -208,19 +238,26 @@ def _normalise(messages: Messages, offset: float, duration: float, warnings: lis
 
 
 def _speed(track: np.ndarray, edges: np.ndarray, gps: np.ndarray | None) -> tuple[np.ndarray, str]:
-    if gps is not None and np.isfinite(gps[:, 5]).any():
-        return gps[:, [0, 5, 6]], "GNSS speed"
+    gps_speed = gps[:, [0, 5, 6]] if gps is not None and np.isfinite(gps[:, 5]).any() else None
+    if gps_speed is not None and np.isfinite(gps_speed[:, 2]).any():
+        return gps_speed, "GNSS speed"
     if len(track) < 2:
-        return np.empty((0, 3)), "Speed"
+        return (
+            (gps_speed, "GNSS ground speed")
+            if gps_speed is not None
+            else (np.empty((0, 3)), "Speed")
+        )
     dt = np.diff(track[:, 0])
     contiguous = np.isfinite(edges[1:]) & (dt >= 0.05)
-    vertical = np.diff(track[:, 3]) / dt
+    vertical = np.where(contiguous, np.diff(track[:, 3]) / dt, np.nan)
+    if gps_speed is not None:
+        # Assign an estimated vertical speed only inside the same valid position edge.
+        index = np.minimum(np.searchsorted(track[1:, 0], gps_speed[:, 0]), len(track) - 2)
+        inside = (track[index, 0] <= gps_speed[:, 0]) & (track[index + 1, 0] >= gps_speed[:, 0])
+        gps_speed[inside, 2] = vertical[index[inside]]
+        return gps_speed, "GNSS ground speed · vertical speed derived from position"
     return np.column_stack(
-        (
-            track[1:, 0],
-            np.where(contiguous, edges[1:] / dt, np.nan),
-            np.where(contiguous, vertical, np.nan),
-        )
+        (track[1:, 0], np.where(contiguous, edges[1:] / dt, np.nan), vertical)
     ), "Speed derived from position"
 
 

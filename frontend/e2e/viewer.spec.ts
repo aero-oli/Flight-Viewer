@@ -40,6 +40,9 @@ test('production desktop frontend opens, plays and explores an actual parsed BIN
   await expect(page.locator('#time-readout')).toHaveText('01:34 / 02:55');
   await page.getByRole('button',{name:'3D',exact:true}).click();
   await expect(page.getByRole('button',{name:'3D',exact:true})).toHaveAttribute('aria-pressed','true');
+  await page.getByRole('button',{name:'Layers',exact:true}).click();
+  await page.getByLabel('Ground projection').check();
+  await page.getByRole('button',{name:'Layers',exact:true}).click();
   await page.getByLabel('Colour trajectory by').selectOption('climb');
   await expect(page.locator('#legend')).toContainText('Vertical speed');
   await page.getByRole('button',{name:'Play',exact:true}).click();

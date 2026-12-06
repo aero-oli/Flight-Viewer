@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 import numpy as np
 import pytest
 
-from flight_viewer.analysis import analyze
+from flight_viewer.analysis import _speed, analyze
 from flight_viewer.dataflash import Cancelled, LogError
 from flight_viewer.exports import export
 from flight_viewer.geography import distance, geoid_offset, trajectory
@@ -202,3 +202,55 @@ def test_asset_origin_fail_closed(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_plane_uses_logged_flying_estimate_and_separate_agl(tmp_path):
+    path = tmp_path / "plane.BIN"
+    status = definition(70, "STAT", "QBfB", "TimeUS,isFlying,isFlyProb,Armed", "QBfB")
+    terrain = definition(71, "TERR", "QBf", "TimeUS,Status,CHeight", "QBf")
+    from struct import pack
+
+    frames = []
+    for second, flying, armed, height, terrain_status in [
+        (0, 0, 0, 0, 2),
+        (1, 0, 1, 0, 2),
+        (2, 1, 1, 10, 2),
+        (3, 1, 1, 90, 1),
+        (4, 0, 1, 1, 2),
+        (5, 0, 0, 0, 2),
+    ]:
+        frames.append(
+            b"\xa3\x95"
+            + bytes([70])
+            + pack("<QBfB", second * 1_000_000, flying, float(flying), armed)
+        )
+        frames.append(
+            b"\xa3\x95" + bytes([71]) + pack("<QBf", second * 1_000_000, terrain_status, height)
+        )
+    path.write_bytes(
+        definition(1, "MSG", "QZ", "TimeUS,Message", "Q64s")
+        + status
+        + terrain
+        + packet("MSG", 0, b"ArduPlane V4.6.0")
+        + b"".join(frames)
+    )
+    result = analyze(path).payload
+    assert result["flights"][0]["source"] == "Plane STAT.isFlying estimate"
+    assert result["overview"]["airborne_s"] == 2
+    assert result["overview"]["armed_s"] == 4
+    assert result["overview"]["max_agl_alt_m"] == 10
+    assert result["overview"]["max_msl_alt_m"] is None
+    assert result["series"]["terrain"]["rows"][3][1] is None
+    assert [event["type"] for event in result["events"]].count("take-off") == 1
+
+
+def test_vertical_speed_falls_back_to_valid_altitude_edges():
+    track = np.array([[0, 1, 1, 24], [1, 1, 1, 30], [2, 1, 1, 29], [8, 1, 1, 40]])
+    raw = np.full((4, 7), np.nan)
+    raw[:, 0] = [0, 0.5, 1.5, 6]
+    raw[:, 5] = 3
+    speed, source = _speed(track, np.array([0, 3, 3, np.nan]), raw)
+    assert "derived" in source
+    assert speed[:, 1].tolist() == [3, 3, 3, 3]
+    assert speed[:3, 2].tolist() == [6, 6, -1]
+    assert np.isnan(speed[-1, 2])

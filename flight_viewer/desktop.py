@@ -188,16 +188,15 @@ class Bridge:
             result, _ = self._jobs.snapshot()
             if result:
                 metadata = result.payload["metadata"]
-                self._smoke.write_text(
-                    json.dumps(
+                with self._smoke.open("x", encoding="utf-8") as output:
+                    json.dump(
                         {
                             "filename": metadata["filename"],
                             "records": metadata["records"],
                             "renderer": renderer,
-                        }
-                    ),
-                    encoding="utf-8",
-                )
+                        },
+                        output,
+                    )
 
     def _attach(self, window) -> None:
         from webview.dom import DOMEventHandler

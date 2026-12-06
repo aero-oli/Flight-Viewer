@@ -24,6 +24,7 @@ function Test-Viewer([string]$Exe, [string]$Label) {
     $marker = Join-Path $diagnostics "$Label.json"
     $config = Join-Path $diagnostics "$Label-config"
     $arguments = """$log"" --smoke-result ""$marker"" --config-dir ""$config"""
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
     $running = Start-Process -FilePath $Exe -ArgumentList $arguments -PassThru
     try {
         $deadline = (Get-Date).AddSeconds(100)
@@ -39,7 +40,11 @@ function Test-Viewer([string]$Exe, [string]$Label) {
         if ($out.filename -ne (Split-Path -Leaf $log) -or $out.records -lt 100 -or $out.renderer -notin @('cesium','plan')) {
             throw "$Label did not open the Unicode fixture successfully."
         }
-        Write-Output "$Label parsed $($out.records) packets and rendered with $($out.renderer)."
+        $timer.Stop()
+        $startup = [Math]::Round($timer.Elapsed.TotalSeconds, 2)
+        Write-Output "$Label parsed $($out.records) packets and rendered with $($out.renderer) in ${startup}s."
+        $out | Add-Member -NotePropertyName startup_seconds -NotePropertyValue $startup
+        $out | ConvertTo-Json -Compress | Set-Content $marker -Encoding utf8
     } finally {
         if (!$running.HasExited) {
             if (!$running.CloseMainWindow() -or !$running.WaitForExit(8000)) {

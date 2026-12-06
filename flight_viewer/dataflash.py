@@ -36,6 +36,7 @@ INTEREST = {
     "VER",
     "CTUN",
     "TERR",
+    "STAT",
     "FMTU",
     "UNIT",
     "MULT",
