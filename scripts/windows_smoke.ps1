@@ -64,10 +64,12 @@ function Test-Window {
 
 function Invoke-InstallCheck {
     param([string]$Mode, [string]$Hive, [bool]$Metadata)
-    $install = Join-Path $smoke $Mode
+    # Explorer can keep the DLL loaded after uninstall. Each run needs a fresh directory.
+    $case = "$Mode-$([guid]::NewGuid().ToString('N'))"
+    $install = Join-Path $smoke $case
     $verbPath = "Registry::$Hive\$verb"
-    $setupLog = Join-Path $smoke "$Mode-setup.log"
-    $uninstallLog = Join-Path $smoke "$Mode-uninstall.log"
+    $setupLog = Join-Path $smoke "$case-setup.log"
+    $uninstallLog = Join-Path $smoke "$case-uninstall.log"
     try {
         Start-Checked $setup ('/{0} /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOICONS /DIR="{1}" /LOG="{2}"' -f $Mode,$install,$setupLog)
         $expected = ('"{0}\FlightViewer.exe" --shell "%1"' -f $install)
