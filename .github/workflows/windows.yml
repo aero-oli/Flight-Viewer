@@ -1,114 +1,86 @@
-name: Windows package and release
+name: Windows build and release
+
 on:
+  pull_request:
   push:
     branches: [main]
     tags: ['v*.*.*']
   workflow_dispatch:
+
 permissions:
   contents: read
-concurrency:
-  group: windows-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
-  release-tests:
-    if: startsWith(github.ref, 'refs/tags/')
-    uses: ./.github/workflows/ci.yml
   windows:
-    name: Build and smoke test Windows x64
-    needs: release-tests
-    if: always() && (needs.release-tests.result == 'success' || needs.release-tests.result == 'skipped')
     runs-on: windows-2025
-    timeout-minutes: 35
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - run: uv sync --locked
-      - run: npm ci
-        working-directory: frontend
-      - run: npm run build
-        working-directory: frontend
-      - name: Read and validate the application version
-        id: version
+      - name: Build and test
         shell: pwsh
         run: |
-          $argsForVersion = @('--version-only')
-          if ($env:GITHUB_REF_TYPE -eq 'tag') { $argsForVersion += @('--tag', $env:GITHUB_REF_NAME) }
-          $version = uv run --locked python scripts/build_windows.py @argsForVersion
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "value=$version" >> $env:GITHUB_OUTPUT
-      - name: Package and verify the runtime bundle
-        run: uv run --locked python scripts/build_windows.py
-      - name: Verify the runner WebView2 runtime
-        run: uv run --locked python -c "from flight_viewer.desktop import webview_runtime_present; assert webview_runtime_present(), 'WebView2 Evergreen Runtime missing'"
-      - name: Create the per-user installer
+          cmake -S . -B build/native -G 'Visual Studio 17 2022' -A x64
+          cmake --build build/native --config Release --parallel
+          ctest --test-dir build/native -C Release --output-on-failure
+      - name: Benchmark generated logs
         shell: pwsh
-        env:
-          APP_VERSION: ${{ steps.version.outputs.value }}
         run: |
+          & build/native/Release/FlightTests.exe --probe-benchmark
+          foreach ($size in 100, 500) {
+            & build/native/Release/FlightTests.exe --generate "build/bench-$size.BIN" $size
+            if ($LASTEXITCODE -ne 0) { throw 'Synthetic fixture generation failed' }
+            & build/native/Release/FlightTests.exe --benchmark "build/bench-$size.BIN"
+            if ($LASTEXITCODE -ne 0) { throw 'Parser benchmark failed' }
+          }
+      - name: Build installer and portable ZIP
+        id: package
+        shell: pwsh
+        run: |
+          $version = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(FlightViewer VERSION ([0-9.]+)').Groups[1].Value
+          if (!$version) { throw 'Missing CMake project version' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw 'Release tag must match the CMake project version'
+          }
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           if (!(Test-Path $iscc)) {
-            choco install innosetup -y --no-progress
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            choco install innosetup --version=6.7.4 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Could not install Inno Setup' }
           }
-          & $iscc "/DAppVersion=$env:APP_VERSION" "packaging\FlightViewer.iss"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Test portable startup, CLI path, installer, registry and uninstall
+          & $iscc "/DAppVersion=$version" packaging/FlightViewer.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
+          Copy-Item build/native/Release/FlightViewer.exe build/FlightViewer.exe
+          Compress-Archive -LiteralPath build/FlightViewer.exe -DestinationPath "artifacts/FlightViewer-$version-windows-x64-portable.zip"
+          Get-ChildItem artifacts -File | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
+          } | Set-Content artifacts/SHA256SUMS.txt -Encoding ascii
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Test portable startup, installation and removal
         shell: pwsh
-        env:
-          APP_VERSION: ${{ steps.version.outputs.value }}
-        run: ./scripts/windows_smoke.ps1 -Version $env:APP_VERSION
-      - name: Create portable archive and checksums
-        shell: pwsh
-        env:
-          APP_VERSION: ${{ steps.version.outputs.value }}
-        run: |
-          Compress-Archive -Path dist/FlightViewer -DestinationPath "artifacts/FlightViewer-$env:APP_VERSION-windows-x64-portable.zip"
-          $files = Get-ChildItem artifacts -File | Sort-Object Name
-          $files | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content artifacts/SHA256SUMS.txt -Encoding ascii
+        run: ./scripts/windows_smoke.ps1 -Version '${{ steps.package.outputs.version }}' -TestMetadata -TestConflict
       - uses: actions/upload-artifact@v4
         with:
-          name: FlightViewer-${{ steps.version.outputs.value }}-windows-x64
+          name: FlightViewer-windows-x64
           path: |
             artifacts/*-setup.exe
             artifacts/*-portable.zip
             artifacts/SHA256SUMS.txt
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: windows-native-smoke
-          path: |
-            artifacts/smoke/*.json
-            artifacts/smoke/*.log
-            artifacts/smoke/*.png
-            artifacts/smoke/*-config/app.log
-            build/FlightViewer/warn-FlightViewer.txt
+
   release:
-    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: windows
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
+    runs-on: windows-2025
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: FlightViewer-*-windows-x64
+          name: FlightViewer-windows-x64
           path: release
-          merge-multiple: true
-      - name: Attach verified Windows distribution
+      - name: Publish release assets
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: bash
         run: |
-          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --generate-notes \
-            --notes "Windows 11 x64 installer and portable build, with SHA-256 checksums. The installer adds the per-user Analyse ArduPilot Flight command under Show more options. Builds are unsigned and may trigger SmartScreen."
+          $assets = (Get-ChildItem release -File).FullName
+          gh release create "$env:GITHUB_REF_NAME" @assets --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes

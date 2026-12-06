@@ -1,94 +1,134 @@
-param([Parameter(Mandatory = $true)][string]$Version)
+param(
+    [Parameter(Mandatory)][string]$Version,
+    [switch]$TestMetadata,
+    [switch]$TestConflict
+)
 $ErrorActionPreference = 'Stop'
-$root = (Get-Location).Path
-$diagnostics = Join-Path $root 'artifacts\smoke'
-$null = New-Item -ItemType Directory -Force -Path $diagnostics
-$log = Join-Path $diagnostics ('Flight space ' + [char]0x822A + [char]0x8DEF + '.BIN')
-uv run --locked python -m tests.synthetic $log
-if ($LASTEXITCODE -ne 0) { throw 'Synthetic fixture generation failed' }
-
-function Screenshot([string]$Name) {
-    try {
-        Add-Type -AssemblyName System.Windows.Forms,System.Drawing
-        $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-        $bitmap = [Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
-        $graphics = [Drawing.Graphics]::FromImage($bitmap)
-        try {
-            $graphics.CopyFromScreen($bounds.Location, [Drawing.Point]::Empty, $bounds.Size)
-            $bitmap.Save((Join-Path $diagnostics "$Name.png"))
-        } finally { $graphics.Dispose(); $bitmap.Dispose() }
-    } catch { Write-Warning "Desktop screenshot unavailable: $_" }
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$build = Join-Path $root 'build/native/Release'
+$setup = Join-Path $root "artifacts/FlightViewer-$Version-windows-x64-setup.exe"
+$smoke = Join-Path $root ('build/smoke-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory $smoke | Out-Null
+$sample = Join-Path $smoke 'Test flight.BIN'
+$ordinary = Join-Path $smoke 'Ordinary file.BIN'
+$tests = Join-Path $build 'FlightTests.exe'
+$handler = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\PropertySystem\PropertyHandlers\.bin'
+$clsid = '{73216855-97FB-49D2-A6B6-BE683220BB27}'
+$inproc = "HKLM:\SOFTWARE\Classes\CLSID\$clsid\InProcServer32"
+$thumbnail = 'HKLM:\SOFTWARE\Classes\.bin\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}'
+$lists = 'HKLM:\SOFTWARE\Classes\SystemFileAssociations\.bin'
+$verb = 'Software\Classes\SystemFileAssociations\.bin\shell\FlightViewerQuickView'
+$choice = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.bin\UserChoice'
+$association = 'Registry::HKEY_CLASSES_ROOT\.bin'
+function Get-KeyDefault([string]$Path) {
+    $key = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
+    if ($key) { $key.GetValue('') }
 }
+$assocBefore = Get-KeyDefault $association
+$thumbnailBefore = Get-KeyDefault $thumbnail
+$choiceBefore = (Get-ItemProperty -LiteralPath $choice -ErrorAction SilentlyContinue).ProgId
 
-function Test-Viewer([string]$Exe, [string]$Label) {
-    $marker = Join-Path $diagnostics "$Label.json"
-    $config = Join-Path $diagnostics "$Label-config"
-    $arguments = """$log"" --smoke-result ""$marker"" --config-dir ""$config"""
-    $timer = [System.Diagnostics.Stopwatch]::StartNew()
-    $running = Start-Process -FilePath $Exe -ArgumentList $arguments -PassThru
+& $tests --generate $sample
+if ($LASTEXITCODE -ne 0) { throw 'Synthetic log generation failed' }
+[IO.File]::WriteAllBytes($ordinary, [byte[]](0..255))
+
+function Start-Checked {
+    param([string]$Path, [string]$Arguments)
+    $p = Start-Process -FilePath $Path -ArgumentList $Arguments -PassThru -WindowStyle Hidden
     try {
-        $deadline = (Get-Date).AddSeconds(100)
-        while (!(Test-Path $marker) -and (Get-Date) -lt $deadline -and !$running.HasExited) {
-            Start-Sleep -Milliseconds 350
-            $running.Refresh()
-        }
-        if (!(Test-Path $marker)) {
-            Screenshot $Label
-            throw "$Label window did not report a rendered command-line log."
-        }
-        $out = Get-Content $marker -Raw | ConvertFrom-Json
-        if ($out.filename -ne (Split-Path -Leaf $log) -or $out.records -lt 100 -or $out.renderer -notin @('cesium','plan')) {
-            throw "$Label did not open the Unicode fixture successfully."
-        }
-        $timer.Stop()
-        $startup = [Math]::Round($timer.Elapsed.TotalSeconds, 2)
-        Write-Output "$Label parsed $($out.records) packets and rendered with $($out.renderer) in ${startup}s."
-        $out | Add-Member -NotePropertyName startup_seconds -NotePropertyValue $startup
-        $out | ConvertTo-Json -Compress | Set-Content $marker -Encoding utf8
+        if (!$p.WaitForExit(45000)) { throw "Timed out running $Path" }
+        if ($p.ExitCode -ne 0) { throw "$Path exited with code $($p.ExitCode)" }
     } finally {
-        if (!$running.HasExited) {
-            if (!$running.CloseMainWindow() -or !$running.WaitForExit(8000)) {
-                Stop-Process -Id $running.Id -Force -ErrorAction SilentlyContinue
-            }
-        }
+        if (!$p.HasExited) { Stop-Process -Id $p.Id }
     }
 }
 
-Test-Viewer (Join-Path $root 'dist\FlightViewer\FlightViewer.exe') 'portable'
-$installed = Join-Path $diagnostics 'Installed Flight Viewer'
-$installer = Join-Path $root "artifacts\FlightViewer-$Version-windows-x64-setup.exe"
-$verb = 'HKCU:\Software\Classes\SystemFileAssociations\.bin\shell\ArduPilotFlightViewer'
-$binDefault = 'HKCU:\Software\Classes\.bin'
-$userChoice = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.bin\UserChoice'
-function Default-State {
-    $values = foreach ($key in @($binDefault,$userChoice)) {
-        if (Test-Path $key) {
-            $registryKey = Get-Item $key
-            foreach ($name in ($registryKey.GetValueNames() | Sort-Object)) {
-                "$key|${name}|$($registryKey.GetValue($name))"
-            }
-        } else { "$key|absent" }
+function Test-Window {
+    param([string]$Path, [string]$Arguments)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $p = Start-Process -FilePath $Path -ArgumentList $Arguments -PassThru
+    try {
+        do {
+            $p.Refresh()
+            if ($p.HasExited) { throw 'Viewer exited before showing its window' }
+            if ($p.MainWindowHandle -ne 0 -and $p.MainWindowTitle -like '*Test flight.BIN*') { break }
+            Start-Sleep -Milliseconds 15
+        } while ($timer.ElapsedMilliseconds -lt 8000)
+        if ($p.MainWindowTitle -notlike '*Test flight.BIN*') { throw 'Flight window did not become ready' }
+        "Ready in $($timer.ElapsedMilliseconds) ms, peak working set $([math]::Round($p.PeakWorkingSet64 / 1MB, 2)) MiB"
+        if (!$p.CloseMainWindow() -or !$p.WaitForExit(5000) -or $p.ExitCode -ne 0) { throw 'Viewer did not exit cleanly' }
+    } finally {
+        if (!$p.HasExited) { Stop-Process -Id $p.Id }
     }
-    return ($values -join [Environment]::NewLine)
 }
-$before = Default-State
-$setupLog = Join-Path $diagnostics 'install.log'
-$process = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=""$installed"" /LOG=""$setupLog""" -PassThru -Wait
-if ($process.ExitCode -ne 0) { throw "Installer exit code $($process.ExitCode)" }
-try {
-    $exe = Join-Path $installed 'FlightViewer.exe'
-    if ((Get-ItemProperty $verb).MUIVerb -ne 'Analyse ArduPilot Flight') { throw 'Explorer label missing' }
-    if ((Get-ItemProperty $verb).Icon -ne """$exe"",0") { throw 'Explorer icon differs' }
-    if ((Get-ItemProperty $verb).MultiSelectModel -ne 'Single') { throw 'Explorer multi-select behaviour differs' }
-    $command = (Get-Item "$verb\command").GetValue('')
-    if ($command -ne """$exe"" ""%1""") { throw "Explorer command differs: $command" }
-    if ((Default-State) -ne $before) { throw 'Installer changed the BIN default association' }
-    Test-Viewer $exe 'installed'
-} finally {
-    $uninstallLog = Join-Path $diagnostics 'uninstall.log'
-    $uninstall = Start-Process -FilePath (Join-Path $installed 'unins000.exe') -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=""$uninstallLog""" -Wait -PassThru
-    if ($uninstall.ExitCode -ne 0 -or (Test-Path $verb) -or (Test-Path (Join-Path $installed 'FlightViewer.exe'))) {
-        throw 'Uninstall failed to remove the app or Explorer verb'
+
+function Invoke-InstallCheck {
+    param([string]$Mode, [string]$Hive, [bool]$Metadata)
+    $install = Join-Path $smoke $Mode
+    $verbPath = "Registry::$Hive\$verb"
+    $setupLog = Join-Path $smoke "$Mode-setup.log"
+    $uninstallLog = Join-Path $smoke "$Mode-uninstall.log"
+    try {
+        Start-Checked $setup ('/{0} /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOICONS /DIR="{1}" /LOG="{2}"' -f $Mode,$install,$setupLog)
+        $expected = ('"{0}\FlightViewer.exe" --shell "%1"' -f $install)
+        if ((Get-Item "$verbPath\command").GetValue('') -ne $expected) { throw 'Invalid Explorer command' }
+        if ((Get-KeyDefault $association) -ne $assocBefore -or
+            (Get-ItemProperty -LiteralPath $choice -ErrorAction SilentlyContinue).ProgId -ne $choiceBefore) {
+            throw 'The default BIN association changed'
+        }
+        Test-Window (Join-Path $install 'FlightViewer.exe') ('--shell "{0}"' -f $sample)
+        if ($Metadata) {
+            if ((Get-Item $handler).GetValue('') -ne $clsid) { throw 'Property Handler registration missing' }
+            & $tests --shell-check $sample flight
+            if ($LASTEXITCODE -ne 0) { throw 'Shell flight metadata check failed' }
+            & $tests --shell-check $ordinary generic
+            if ($LASTEXITCODE -ne 0) { throw 'Shell generic BIN check failed' }
+        } elseif (Test-Path (Join-Path $install 'FlightProperties.dll')) {
+            throw 'Setup installed Explorer metadata when it should skip it'
+        }
+    } finally {
+        $uninstaller = Get-ChildItem $install -Filter 'unins*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($uninstaller) {
+            Start-Checked $uninstaller.FullName ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="{0}"' -f $uninstallLog)
+        }
     }
-    if ((Default-State) -ne $before) { throw 'Uninstaller changed the BIN default association' }
+    if (Test-Path $verbPath) { throw 'Explorer command survived uninstall' }
+    if (Test-Path (Join-Path $install 'FlightViewer.exe')) { throw 'Viewer survived uninstall' }
+    if ($Metadata) {
+        if ((Get-KeyDefault $handler) -eq $clsid -or (Test-Path $inproc) -or
+            (Get-KeyDefault $thumbnail) -ne $thumbnailBefore -or
+            (Get-ItemProperty -LiteralPath $lists -ErrorAction SilentlyContinue).PreviewDetails -like '*FlightViewer.*' -or
+            (Get-ItemProperty -LiteralPath $lists -ErrorAction SilentlyContinue).FullDetails -like '*FlightViewer.*') {
+            throw 'Explorer metadata registration survived uninstall'
+        }
+        & $tests --schema-absent
+        if ($LASTEXITCODE -ne 0) { throw 'Windows property schema survived uninstall' }
+    }
 }
+
+Test-Window (Join-Path $build 'FlightViewer.exe') ('"{0}"' -f $sample)
+Start-Checked (Join-Path $build 'FlightViewer.exe') ('--shell "{0}"' -f $ordinary)
+Invoke-InstallCheck CURRENTUSER HKEY_CURRENT_USER $false
+if ($TestMetadata -or $TestConflict) {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    if (!([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Run the Explorer integration checks in an elevated PowerShell'
+    }
+    if (Test-Path $handler) { throw 'Use a machine without a pre-existing BIN Property Handler for this test' }
+}
+if ($TestMetadata) {
+    Invoke-InstallCheck ALLUSERS HKEY_LOCAL_MACHINE $true
+}
+if ($TestConflict) {
+    $other = '{3C33C1E3-B73D-443D-871B-F32CA01513D7}'
+    New-Item $handler -Value $other | Out-Null
+    try {
+        Invoke-InstallCheck ALLUSERS HKEY_LOCAL_MACHINE $false
+        if ((Get-Item $handler).GetValue('') -ne $other) { throw 'Existing handler changed' }
+    } finally {
+        if ((Get-KeyDefault $handler) -eq $other) {
+            Remove-Item -LiteralPath $handler
+        }
+    }
+}
+'Windows startup, installer and uninstall smoke checks passed'

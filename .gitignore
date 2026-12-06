@@ -2,6 +2,7 @@
 .env
 .venv/
 .uv-cache/
+.baseline-uv/
 .npm-cache/
 __pycache__/
 *.py[cod]

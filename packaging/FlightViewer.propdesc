@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<schema xmlns="http://schemas.microsoft.com/windows/2006/propertydescription" schemaVersion="1.0">
+  <propertyDescriptionList publisher="ArduPilot Flight Viewer" product="Flight Viewer">
+    <propertyDescription name="FlightViewer.FlightDate" formatID="{0E088D68-249D-42C4-A596-FF32605C0DA1}" propID="2">
+      <searchInfo inInvertedIndex="false" isColumn="false"/>
+      <labelInfo label="Flight date"/>
+      <typeInfo type="DateTime" isInnate="true" isViewable="true"/>
+      <displayInfo displayType="DateTime"><dateTimeFormat formatTimeAs="HideTime"/></displayInfo>
+    </propertyDescription>
+    <propertyDescription name="FlightViewer.StartTime" formatID="{0E088D68-249D-42C4-A596-FF32605C0DA1}" propID="3">
+      <searchInfo inInvertedIndex="false" isColumn="false"/>
+      <labelInfo label="Log start time"/>
+      <typeInfo type="DateTime" isInnate="true" isViewable="true"/>
+      <displayInfo displayType="DateTime"><dateTimeFormat formatDateAs="HideDate" formatTimeAs="LongTime"/></displayInfo>
+    </propertyDescription>
+    <propertyDescription name="FlightViewer.Vehicle" formatID="{0E088D68-249D-42C4-A596-FF32605C0DA1}" propID="4">
+      <searchInfo inInvertedIndex="false" isColumn="false"/>
+      <labelInfo label="Vehicle type"/>
+      <typeInfo type="String" isInnate="true" isViewable="true"/>
+    </propertyDescription>
+    <propertyDescription name="FlightViewer.Firmware" formatID="{0E088D68-249D-42C4-A596-FF32605C0DA1}" propID="5">
+      <searchInfo inInvertedIndex="false" isColumn="false"/>
+      <labelInfo label="Firmware version"/>
+      <typeInfo type="String" isInnate="true" isViewable="true"/>
+    </propertyDescription>
+    <propertyDescription name="FlightViewer.Hardware" formatID="{0E088D68-249D-42C4-A596-FF32605C0DA1}" propID="6">
+      <searchInfo inInvertedIndex="false" isColumn="false"/>
+      <labelInfo label="Flight controller"/>
+      <typeInfo type="String" isInnate="true" isViewable="true"/>
+    </propertyDescription>
+    <propertyDescription name="FlightViewer.LogDuration" formatID="{0E088D68-249D-42C4-A596-FF32605C0DA1}" propID="7">
+      <searchInfo inInvertedIndex="false" isColumn="false"/>
+      <labelInfo label="Log duration"/>
+      <typeInfo type="UInt64" isInnate="true" isViewable="true"/>
+      <displayInfo displayType="Number"><numberFormat formatAs="Duration" formatDurationAs="hh:mm:ss"/></displayInfo>
+    </propertyDescription>
+    <propertyDescription name="FlightViewer.ArmedDuration" formatID="{0E088D68-249D-42C4-A596-FF32605C0DA1}" propID="8">
+      <searchInfo inInvertedIndex="false" isColumn="false"/>
+      <labelInfo label="Armed duration"/>
+      <typeInfo type="UInt64" isInnate="true" isViewable="true"/>
+      <displayInfo displayType="Number"><numberFormat formatAs="Duration" formatDurationAs="hh:mm:ss"/></displayInfo>
+    </propertyDescription>
+    <propertyDescription name="FlightViewer.AirborneDuration" formatID="{0E088D68-249D-42C4-A596-FF32605C0DA1}" propID="9">
+      <searchInfo inInvertedIndex="false" isColumn="false"/>
+      <labelInfo label="Airborne duration"/>
+      <typeInfo type="UInt64" isInnate="true" isViewable="true"/>
+      <displayInfo displayType="Number"><numberFormat formatAs="Duration" formatDurationAs="hh:mm:ss"/></displayInfo>
+    </propertyDescription>
+    <propertyDescription name="FlightViewer.Flights" formatID="{0E088D68-249D-42C4-A596-FF32605C0DA1}" propID="10">
+      <searchInfo inInvertedIndex="false" isColumn="false"/>
+      <labelInfo label="Number of flights"/>
+      <typeInfo type="UInt32" isInnate="true" isViewable="true"/>
+    </propertyDescription>
+    <propertyDescription name="FlightViewer.Distance" formatID="{0E088D68-249D-42C4-A596-FF32605C0DA1}" propID="11">
+      <searchInfo inInvertedIndex="false" isColumn="false"/>
+      <labelInfo label="Distance travelled (m)"/>
+      <typeInfo type="Double" isInnate="true" isViewable="true"/>
+    </propertyDescription>
+    <propertyDescription name="FlightViewer.MaxAltitude" formatID="{0E088D68-249D-42C4-A596-FF32605C0DA1}" propID="12">
+      <searchInfo inInvertedIndex="false" isColumn="false"/>
+      <labelInfo label="Max altitude above home (m)"/>
+      <typeInfo type="Double" isInnate="true" isViewable="true"/>
+    </propertyDescription>
+    <propertyDescription name="FlightViewer.MaxGroundSpeed" formatID="{0E088D68-249D-42C4-A596-FF32605C0DA1}" propID="13">
+      <searchInfo inInvertedIndex="false" isColumn="false"/>
+      <labelInfo label="Max ground speed (m/s)"/>
+      <typeInfo type="Double" isInnate="true" isViewable="true"/>
+    </propertyDescription>
+    <propertyDescription name="FlightViewer.BatteryCapacity" formatID="{0E088D68-249D-42C4-A596-FF32605C0DA1}" propID="14">
+      <searchInfo inInvertedIndex="false" isColumn="false"/>
+      <labelInfo label="Battery 1 consumed (mAh)"/>
+      <typeInfo type="Double" isInnate="true" isViewable="true"/>
+    </propertyDescription>
+    <propertyDescription name="FlightViewer.SystemId" formatID="{0E088D68-249D-42C4-A596-FF32605C0DA1}" propID="15">
+      <searchInfo inInvertedIndex="false" isColumn="false"/>
+      <labelInfo label="MAVLink system ID"/>
+      <typeInfo type="UInt32" isInnate="true" isViewable="true"/>
+    </propertyDescription>
+    <propertyDescription name="FlightViewer.BoardSerial" formatID="{0E088D68-249D-42C4-A596-FF32605C0DA1}" propID="16">
+      <searchInfo inInvertedIndex="false" isColumn="false"/>
+      <labelInfo label="Configured board serial"/>
+      <typeInfo type="Int32" isInnate="true" isViewable="true"/>
+    </propertyDescription>
+  </propertyDescriptionList>
+</schema>

@@ -1,8 +1,7 @@
 # AGENTS.md
 
-- Keep the project a local, read-only DataFlash previewer. The native bridge is for coordinated local file pickers, analysis, settings and exports. Validate any change to that surface and keep offline mode the default.
-- Use locked `uv` and npm dependencies. Windows packages must be built and verified on a native Windows runner.
-- Use official ArduPilot message definitions and source when adding metrics. Preserve units, reference systems, instance identity, timestamps, uncertainty and missing values in the backend payload, frontend and exports.
-- Keep full-resolution statistics independent of visualization sampling. Use generated fixtures or appropriately licensed public samples in tests. Never commit BIN files, flight-derived files or sensitive coordinates and parameters.
-- Run the targeted checks described in the README and keep the manual Windows checklist current. Report native, browser and synthetic checks distinctly.
-- Scope changes to the request. Check Git status and existing diffs before writing, preserve unrelated work, and prefer single-agent changes.
+- Keep Flight Viewer a Windows-only DataFlash quick-view utility. Its scope is the native Explorer Details pane, a bounded trajectory thumbnail, and the standalone trajectory and overview window. Prefer direct Win32 and Windows SDK APIs with no runtime dependencies.
+- Read logs locally and read-only. Bound Shell stream reads, reject unrelated BIN files quietly, preserve BIN associations and icons, and leave other registered handlers alone. Keep installer changes reversible and avoid restarting Explorer during development.
+- Reuse shared C++ DataFlash parsing. Check ArduPilot source before changing a field or metric. Preserve units, timestamps, instance identity and altitude references. Omit unavailable values. Calculate statistics independently of trajectory sampling.
+- Run the targeted Windows build and checks in the README. Test actual Explorer UI behaviour separately from COM and registry tests. Use generated fixtures or appropriately licensed public test samples. Keep logs, private coordinates and parameters out of Git.
+- Check Git status and existing changes before editing. Prefer single-agent work and keep changes within the requested scope.

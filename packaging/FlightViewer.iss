@@ -1,53 +1,72 @@
 #ifndef AppVersion
   #error Specify /DAppVersion=x.y.z
 #endif
-#define VerbKey "Software\Classes\SystemFileAssociations\.bin\shell\ArduPilotFlightViewer"
-#define EdgeKey "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+#ifndef BinDir
+  #define BinDir "..\build\native\Release"
+#endif
+#define VerbKey "Software\Classes\SystemFileAssociations\.bin\shell\FlightViewerQuickView"
+#define HandlerKey "SOFTWARE\Microsoft\Windows\CurrentVersion\PropertySystem\PropertyHandlers\.bin"
+#define HandlerClsid "{73216855-97FB-49D2-A6B6-BE683220BB27}"
 
 [Setup]
-AppId={{02D56D01-2AA3-487A-8C54-1BFC33E2CDDA}
+AppId={{B279669F-E45A-408F-84E8-8C711FBC265D}
 AppName=ArduPilot Flight Viewer
 AppVersion={#AppVersion}
-VersionInfoVersion={#AppVersion}
-AppPublisher=ArduPilot Flight Viewer project
 AppPublisherURL=https://github.com/aero-oli/Flight-Viewer
-DefaultDirName={localappdata}\Programs\ArduPilot Flight Viewer
+DefaultDirName={autopf}\Flight Viewer
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-ArchitecturesAllowed=x64compatible
+PrivilegesRequiredOverridesAllowed=dialog commandline
+ArchitecturesAllowed=x64os
+ArchitecturesInstallIn64BitMode=x64os
+MinVersion=10.0.22000
 OutputDir=..\artifacts
 OutputBaseFilename=FlightViewer-{#AppVersion}-windows-x64-setup
 UninstallDisplayIcon={app}\FlightViewer.exe
 SetupIconFile=flight-viewer.ico
 ChangesAssociations=yes
+CloseApplications=no
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 
 [Files]
-Source: "..\dist\FlightViewer\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#BinDir}\FlightViewer.exe"; DestDir: "{app}"
+Source: "FlightViewer.propdesc"; DestDir: "{app}"; Check: InstallMetadata
+Source: "{#BinDir}\FlightProperties.dll"; DestDir: "{app}"; Check: InstallMetadata; Flags: regserver 64bit uninsrestartdelete
 
 [Icons]
-Name: "{userprograms}\ArduPilot Flight Viewer"; Filename: "{app}\FlightViewer.exe"
+Name: "{autoprograms}\ArduPilot Flight Viewer"; Filename: "{app}\FlightViewer.exe"
 
 [Registry]
-Root: HKCU; Subkey: "{#VerbKey}"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Analyse ArduPilot Flight"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "{#VerbKey}"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\FlightViewer.exe"",0"
-Root: HKCU; Subkey: "{#VerbKey}"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"
-Root: HKCU; Subkey: "{#VerbKey}\command"; ValueType: string; ValueName: ""; ValueData: """{app}\FlightViewer.exe"" ""%1"""
+Root: HKA; Subkey: "{#VerbKey}"; ValueType: string; ValueName: "MUIVerb"; ValueData: "View ArduPilot Flight"; Flags: uninsdeletekey
+Root: HKA; Subkey: "{#VerbKey}"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"
+Root: HKA; Subkey: "{#VerbKey}\command"; ValueType: string; ValueData: """{app}\FlightViewer.exe"" --shell ""%1"""
 
 [Code]
-function HasVersion(RootKey: Integer): Boolean;
 var
-  Version: String;
+  UseMetadata: Boolean;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Existing: String;
 begin
-  Result := RegQueryStringValue(RootKey, '{#EdgeKey}', 'pv', Version)
-    and (Version <> '') and (Version <> '0.0.0.0');
+  Result := '';
+  UseMetadata := IsAdminInstallMode;
+  if UseMetadata and RegValueExists(HKLM64, '{#HandlerKey}', '') then
+  begin
+    UseMetadata := RegQueryStringValue(HKLM64, '{#HandlerKey}', '', Existing)
+      and (CompareText(Existing, '{#HandlerClsid}') = 0);
+    if not UseMetadata then
+    begin
+      Log('The existing .bin Property Handler will be preserved. Installing the viewer and context command.');
+      if not WizardSilent then
+        MsgBox('This PC already has a .BIN property handler. Setup will keep it and install Quick View and its right-click command.', mbInformation, MB_OK);
+    end;
+  end;
 end;
 
-function InitializeSetup(): Boolean;
+function InstallMetadata(): Boolean;
 begin
-  Result := HasVersion(HKCU32) or HasVersion(HKCU64) or HasVersion(HKLM32) or HasVersion(HKLM64);
-  if not Result then
-    MsgBox('Microsoft Edge WebView2 Evergreen Runtime is required. Install Microsoft''s standalone WebView2 runtime and run Setup again.', mbError, MB_OK);
+  Result := UseMetadata;
 end;

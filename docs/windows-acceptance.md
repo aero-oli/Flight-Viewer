@@ -1,23 +1,20 @@
-# Windows 11 acceptance checklist
+# Windows acceptance
 
-Use a clean Windows 11 x64 user account, the installer and portable ZIP from the same passing run, and a synthetic BIN with a name such as `Flight space 航路.BIN`. Keep real logs and exported data out of GitHub and support screenshots.
+Use Windows 11 x64. Confirm the build and run both levels of tests from a clean checkout.
 
-## Automated by the packaging workflow
+On Windows 11 build 26300, the actual Details pane displayed the generated flight thumbnail, MAVLink system ID 42, configured board serial -123456 and other flight metadata. The ordinary BIN showed its regular icon and file details. The flight context command launched Quick View in Explorer. The Shell checks separately exercised the registered property store and image factory.
 
-- [ ] Verify every required Cesium asset in the packed output and the installed WebView2 runtime on the runner.
-- [ ] Start the portable and installed apps with a synthetic BIN containing spaces and Unicode in its path. Wait for a native window to parse and render the log.
-- [ ] Install silently as the current user. Verify the exact Explorer title, icon and quoted command, and compare the default BIN association before and after setup.
-- [ ] Uninstall and verify the executable and context verb have been removed cleanly.
-- [ ] Confirm the workflow uploaded the installer, portable archive, and matching checksums.
+## Automated
 
-## Interactive on a clean Windows 11 desktop
+- CTest checks recognition, corrupt and truncated packets, missing values, dynamic layouts, metric units, GNSS and battery instance separation, and the two native Shell classes. It checks read-only behaviour, bitmap output and stream byte limits.
+- Run `pwsh -File scripts/windows_smoke.ps1 -Version 0.2.0` for portable startup, the ordinary-BIN launch path, per-user install and uninstall, and the default BIN association.
+- From an elevated PowerShell on a clean test machine, add `-TestMetadata` to exercise the installed handler through the Windows Shell API. In an isolated CI runner add `-TestConflict` to verify that setup preserves a mock third-party handler. An existing real handler is grounds to skip these two test modes.
 
-- [ ] Repeat the install as a standard account without developer tooling. Verify the executable and installer signatures are absent as documented. Check that setup identifies a system without WebView2 and succeeds after installing Microsoft's standalone runtime.
-- [ ] Right-click a BIN in Explorer and select **Show more options → Analyse ArduPilot Flight**. Verify the icon and name and confirm the selected file opens automatically. Check a Unicode filename under nested folders with spaces, and an unrelated file renamed to BIN.
-- [ ] Open a second log via the picker and by dragging it from Explorer. Test cancelling a large load and preserving the previous result. Confirm the original files retain their checksums.
-- [ ] Check map pan, zoom, fit and 2D/3D switching at 100%, 150% and 200% display scale. Verify the plotted altitude reference, aircraft heading, event selection, 0.25×/8× playback, graphs, resized panels and light/dark themes.
-- [ ] Start offline with Wi-Fi disconnected. Confirm the grid, bundled workers, playback and exported HTML work. Configure local street, satellite and terrain samples, then test online street imagery opt-in and opt-out separately.
-- [ ] Open generated KML and GeoJSON in an independent viewer and compare the coordinates and vertical reference. Verify CSV, JSON and HTML contents, using the selected flight and a missing-data log.
-- [ ] Uninstall and confirm the Explorer item disappears and the previous default action still opens the same app. Verify the portable ZIP works from a directory with spaces.
+## Interactive Explorer
 
-GitHub-hosted runner checks the per-user registry and the corresponding installed application command line. The actual Explorer mouse interaction, device DPI behaviour, stock-client SmartScreen UI, local private map packs and organisation firewall policy require the interactive checks above.
+1. Generate a fixture in a test folder with `build/native/Release/FlightTests.exe --generate 'C:\path\Flight sample.BIN'`. Place an unrelated BIN next to it. Install **for all users**.
+2. Open the test folder in File Explorer. Use **View → Show → Details pane**. Select the flight sample and inspect the visible pane for the trajectory thumbnail, flight date, vehicle, firmware, MAVLink system ID, configured board serial and available numeric fields. Select the ordinary BIN and check that it has its normal icon and no flight properties. Check the existing default app.
+3. Switch to Details layout and use the column-picker **More…** dialog. Add flight date or log duration when offered and check sorting across different files.
+4. Right-click the flight BIN and choose **Show more options → View ArduPilot Flight**. Verify that the trajectory and summary appear. Test 2D and 3D, zoom, drag, rotate, fit, resize and close. Check that the process exits. Right-click the ordinary BIN and verify the command exits quietly.
+5. On a public or synthetic fixture, enable **Online map**. Check the attribution, route alignment in 2D and 3D, and the cached background in the Explorer Details pane after the map loads. Check that a log without cached tiles still shows a grid thumbnail.
+6. Uninstall Flight Viewer. Check that the private context command, both handlers and the schema are gone. A DLL still in use can be removed on the next Windows restart. Preserve other BIN context commands and file associations. Do not forcibly restart Explorer.
