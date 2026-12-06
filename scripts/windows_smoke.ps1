@@ -121,8 +121,10 @@ if ($TestMetadata) {
 }
 if ($TestConflict) {
     $other = '{3C33C1E3-B73D-443D-871B-F32CA01513D7}'
-    New-Item $handler -Value $other | Out-Null
+    New-Item $handler | Out-Null
     try {
+        Set-Item -LiteralPath $handler -Value $other
+        if ((Get-KeyDefault $handler) -ne $other) { throw 'Could not create the mock BIN Property Handler' }
         Invoke-InstallCheck ALLUSERS HKEY_LOCAL_MACHINE $false
         if ((Get-Item $handler).GetValue('') -ne $other) { throw 'Existing handler changed' }
     } finally {
