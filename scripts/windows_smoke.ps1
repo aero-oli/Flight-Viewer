@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$Version,
     [switch]$TestMetadata,
-    [switch]$TestConflict
+    [switch]$TestConflict,
+    [switch]$TestLockedUpgrade
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -33,11 +34,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Synthetic log generation failed' }
 [IO.File]::WriteAllBytes($ordinary, [byte[]](0..255))
 
 function Start-Checked {
-    param([string]$Path, [string]$Arguments)
+    param([string]$Path, [string]$Arguments, [int]$ExpectedExitCode = 0)
     $p = Start-Process -FilePath $Path -ArgumentList $Arguments -PassThru -WindowStyle Hidden
     try {
         if (!$p.WaitForExit(45000)) { throw "Timed out running $Path" }
-        if ($p.ExitCode -ne 0) { throw "$Path exited with code $($p.ExitCode)" }
+        if ($p.ExitCode -ne $ExpectedExitCode) { throw "$Path exited with code $($p.ExitCode), expected $ExpectedExitCode" }
     } finally {
         if (!$p.HasExited) { Stop-Process -Id $p.Id }
     }
@@ -85,6 +86,20 @@ function Invoke-InstallCheck {
             if ($LASTEXITCODE -ne 0) { throw 'Shell flight metadata check failed' }
             & $tests --shell-check $ordinary generic
             if ($LASTEXITCODE -ne 0) { throw 'Shell generic BIN check failed' }
+            if ($TestLockedUpgrade) {
+                $dll = Join-Path $install 'FlightProperties.dll'
+                $upgradeLog = Join-Path $smoke "$case-locked-upgrade.log"
+                $lock = [IO.File]::Open($dll, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+                try {
+                    Start-Checked $setup ('/ALLUSERS /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RESTARTEXITCODE=23 /NOICONS /DIR="{0}" /LOG="{1}"' -f $install,$upgradeLog) 23
+                } catch {
+                    Get-Content -LiteralPath $upgradeLog -Tail 35 -ErrorAction SilentlyContinue
+                    throw
+                } finally {
+                    $lock.Dispose()
+                }
+                'Locked Explorer DLL upgrade completed with a restart required'
+            }
         } elseif (Test-Path (Join-Path $install 'FlightProperties.dll')) {
             throw 'Setup installed Explorer metadata when it should skip it'
         }

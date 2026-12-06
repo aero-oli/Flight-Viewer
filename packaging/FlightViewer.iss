@@ -34,7 +34,7 @@ WizardStyle=modern
 [Files]
 Source: "{#BinDir}\FlightViewer.exe"; DestDir: "{app}"
 Source: "FlightViewer.propdesc"; DestDir: "{app}"; Check: InstallMetadata
-Source: "{#BinDir}\FlightProperties.dll"; DestDir: "{app}"; Check: InstallMetadata; Flags: regserver 64bit uninsrestartdelete
+Source: "{#BinDir}\FlightProperties.dll"; DestDir: "{app}"; Check: InstallMetadata; Flags: regserver 64bit restartreplace uninsrestartdelete
 
 [Icons]
 Name: "{autoprograms}\ArduPilot Flight Viewer"; Filename: "{app}\FlightViewer.exe"

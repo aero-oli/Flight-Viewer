@@ -58,7 +58,7 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
       - name: Test portable startup, installation and removal
         shell: pwsh
-        run: ./scripts/windows_smoke.ps1 -Version '${{ steps.package.outputs.version }}' -TestMetadata -TestConflict
+        run: ./scripts/windows_smoke.ps1 -Version '${{ steps.package.outputs.version }}' -TestMetadata -TestConflict -TestLockedUpgrade
       - uses: actions/upload-artifact@v4
         with:
           name: FlightViewer-windows-x64

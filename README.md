@@ -16,7 +16,7 @@ Download the installer or portable ZIP from [GitHub Releases](https://github.com
 .\FlightViewer.exe 'C:\Flight logs\Example.BIN'
 ```
 
-The installer preserves the default BIN application and icon. Windows associates the context command with the extension, so it can appear on an ordinary BIN. Selecting it on an unrelated BIN exits silently. Use **Settings → Apps → Installed apps** to uninstall. Close Quick View before upgrading or uninstalling. Windows may keep a loaded handler DLL open until the Shell releases it.
+The installer preserves the default BIN application and icon. Windows associates the context command with the extension, so it can appear on an ordinary BIN. Selecting it on an unrelated BIN exits silently. Use **Settings → Apps → Installed apps** to uninstall. Close Quick View before upgrading or uninstalling. If Windows is still using the Explorer handler during an all-users upgrade, Setup queues the replacement and asks you to restart Windows to finish the upgrade.
 
 ## Preview a flight
 
@@ -43,8 +43,8 @@ cmake -S . -B build/native -G 'Visual Studio 17 2022' -A x64
 cmake --build build/native --config Release
 ctest --test-dir build/native -C Release --output-on-failure
 
-& (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe') /DAppVersion=0.2.1 packaging/FlightViewer.iss
-pwsh -File scripts/windows_smoke.ps1 -Version 0.2.1
+& (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe') /DAppVersion=0.2.2 packaging/FlightViewer.iss
+pwsh -File scripts/windows_smoke.ps1 -Version 0.2.2
 ```
 
 Replace the compiler path if Inno Setup was installed elsewhere. The portable executable is at `build/native/Release/FlightViewer.exe`. The installer goes into `artifacts`. The CMake project version is the release version. A pushed matching `vX.Y.Z` tag builds and tests the distribution, then publishes the installer, portable ZIP and SHA-256 checksums.
