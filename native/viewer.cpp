@@ -7,11 +7,13 @@
 #include <d2d1.h>
 #include <dwrite.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <windowsx.h>
 #include <wrl/client.h>
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <format>
 #include <limits>
 #include <map>
@@ -26,8 +28,20 @@ namespace maps = flight::maps;
 
 constexpr wchar_t app_name[] = L"ArduPilot Flight Viewer";
 constexpr UINT load_finished = WM_APP + 1;
-constexpr int open_id = 101, view_id = 102, fit_id = 103, flight_id = 104, map_id = 105;
+constexpr int open_id = 101, view_id = 102, fit_id = 103, flight_id = 104, map_id = 105, open_in_id = 106;
 constexpr UINT_PTR map_timer = 1;
+
+struct AnalysisTool {
+    const wchar_t* label;
+    std::array<const wchar_t*, 2> paths;
+    const wchar_t* argument_prefix = L"";
+};
+constexpr AnalysisTool analysis_tools[]{
+    {L"Mission Planner", {L"Mission Planner\\MissionPlanner.exe"}},
+    {L"MAVExplorer", {L"MAVProxy\\MAVExplorer.exe"}},
+    {L"PlotJuggler", {L"PlotJuggler4\\bin\\PlotJuggler4.exe", L"PlotJuggler\\plotjuggler.exe"}, L"-d "},
+};
+constexpr UINT web_viewer_item = ARRAYSIZE(analysis_tools) + 1;
 
 struct Close { void operator()(void* handle) const { CloseHandle(handle); } };
 struct ProjectedPoint { double x, y; };
@@ -118,7 +132,7 @@ OverviewRows statistics(const flight::Log& log) {
 }
 
 struct Viewer {
-    HWND hwnd{}, open{}, view{}, fit{}, map_control{}, flight_select{}, info_title{}, info{};
+    HWND hwnd{}, open{}, view{}, fit{}, map_control{}, flight_select{}, open_in{}, info_title{}, info{};
     HFONT font{};
     UINT dpi = 96;
     ComPtr<ID2D1Factory> factory;
@@ -127,6 +141,7 @@ struct Viewer {
     ComPtr<IDWriteTextFormat> caption, central;
     flight::Log log, pending;
     std::wstring pending_path, status = L"Open an ArduPilot DataFlash log";
+    std::filesystem::path tool_paths[ARRAYSIZE(analysis_tools)];
     std::jthread worker;
     std::unique_ptr<maps::Download> map_download;
     std::optional<maps::Projection> map_projection;
@@ -165,6 +180,7 @@ struct Viewer {
         ListView_DeleteAllItems(info);
         ShowWindow(flight_select, SW_HIDE);
         EnableWindow(open, FALSE);
+        EnableWindow(open_in, FALSE);
         EnableWindow(view, FALSE);
         EnableWindow(fit, FALSE);
         InvalidateRect(hwnd, nullptr, FALSE);
@@ -191,6 +207,7 @@ struct Viewer {
             return;
         }
         EnableWindow(open, TRUE);
+        EnableWindow(open_in, log.recognized);
         if (!log.recognized) {
             status = io_error ? L"Could not read this file" : L"No ArduPilot DataFlash log detected";
         } else {
@@ -334,6 +351,93 @@ struct Viewer {
         if (GetOpenFileNameW(&dialog)) load(file);
     }
 
+    void launch_tool(UINT item) {
+        if (!log.recognized) return;
+        SHELLEXECUTEINFOW launch{sizeof(launch)};
+        launch.fMask = SEE_MASK_FLAG_NO_UI;
+        launch.hwnd = hwnd;
+        launch.lpVerb = L"open";
+        launch.nShow = SW_SHOWNORMAL;
+        if (item == web_viewer_item) {
+            launch.lpFile = L"https://plot.ardupilot.org/";
+            if (!ShellExecuteExW(&launch)) {
+                MessageBoxW(hwnd, L"Could not open UAV LogViewer in your browser.", app_name, MB_ICONERROR);
+            }
+            return;
+        }
+
+        std::error_code error;
+        const auto path = std::filesystem::absolute(pending_path, error);
+        if (error || !std::filesystem::is_regular_file(path, error)) {
+            MessageBoxW(hwnd, L"Could not find the current flight log.", app_name, MB_ICONERROR);
+            return;
+        }
+        const auto& tool = analysis_tools[item - 1];
+        auto& executable = tool_paths[item - 1];
+        if (!std::filesystem::is_regular_file(executable, error)) {
+            executable.clear();
+            for (const auto* folder : {&FOLDERID_ProgramFiles, &FOLDERID_ProgramFilesX86}) {
+                PWSTR root = nullptr;
+                const auto result = SHGetKnownFolderPath(*folder, 0, nullptr, &root);
+                std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> directory(root, CoTaskMemFree);
+                if (FAILED(result)) continue;
+                for (const auto* relative : tool.paths) {
+                    if (!relative) break;
+                    auto candidate = std::filesystem::path(directory.get()) / relative;
+                    if (std::filesystem::is_regular_file(candidate, error)) {
+                        executable = std::move(candidate);
+                        break;
+                    }
+                }
+                if (!executable.empty()) break;
+            }
+        }
+        if (executable.empty()) {
+            wchar_t file[32768]{};
+            const auto title = std::format(L"Locate the {} executable", tool.label);
+            OPENFILENAMEW dialog{sizeof(dialog)};
+            dialog.hwndOwner = hwnd;
+            dialog.lpstrTitle = title.c_str();
+            dialog.lpstrFilter = L"Applications (*.exe)\0*.exe\0";
+            dialog.lpstrFile = file;
+            dialog.nMaxFile = ARRAYSIZE(file);
+            dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT;
+            if (!GetOpenFileNameW(&dialog)) return;
+            if (!std::ranges::any_of(tool.paths, [&](const wchar_t* relative) {
+                return relative && _wcsicmp(file + dialog.nFileOffset, std::filesystem::path(relative).filename().c_str()) == 0;
+            })) {
+                MessageBoxW(hwnd, title.c_str(), app_name, MB_ICONERROR);
+                return;
+            }
+            executable = file;
+        }
+        const auto argument = std::format(L"{}\"{}\"", tool.argument_prefix, path.native());
+        const auto directory = executable.parent_path();
+        launch.lpFile = executable.c_str();
+        launch.lpParameters = argument.c_str();
+        launch.lpDirectory = directory.c_str();
+        if (!ShellExecuteExW(&launch)) {
+            const auto message = std::format(L"Could not start {}.", tool.label);
+            MessageBoxW(hwnd, message.c_str(), app_name, MB_ICONERROR);
+        }
+    }
+
+    void show_open_in() {
+        if (!log.recognized) return;
+        const auto menu = CreatePopupMenu();
+        if (!menu) return;
+        for (UINT i = 0; i < ARRAYSIZE(analysis_tools); ++i) {
+            AppendMenuW(menu, MF_STRING, i + 1, analysis_tools[i].label);
+        }
+        AppendMenuW(menu, MF_STRING, web_viewer_item, L"UAV LogViewer (select file in browser)");
+        RECT button{};
+        GetWindowRect(open_in, &button);
+        const auto item = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTALIGN,
+                                         button.right, button.bottom, 0, hwnd, nullptr);
+        DestroyMenu(menu);
+        if (item) launch_tool(item);
+    }
+
     void size_overview_columns() {
         RECT table{};
         GetClientRect(info, &table);
@@ -355,6 +459,7 @@ struct Viewer {
         MoveWindow(fit, left + px(206), px(11), px(65), px(28), TRUE);
         MoveWindow(map_control, left + px(282), px(11), px(108), px(28), TRUE);
         MoveWindow(flight_select, left + px(392), px(11), px(133), px(240), TRUE);
+        MoveWindow(open_in, width - gap - px(108), px(11), px(108), px(28), TRUE);
         canvas = {left, toolbar, split - gap, height - gap};
         MoveWindow(info_title, split, toolbar, right, px(23), TRUE);
         MoveWindow(info, split, toolbar + px(25), right, std::max(0, height - toolbar - px(40)), TRUE);
@@ -371,7 +476,7 @@ struct Viewer {
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi);
         HFONT updated = CreateFontIndirectW(&metrics.lfMessageFont);
         if (!updated) return;
-        for (auto control : {open, view, fit, map_control, flight_select, info_title, info}) {
+        for (auto control : {open, view, fit, map_control, flight_select, open_in, info_title, info}) {
             SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(updated), TRUE);
         }
         if (font) DeleteObject(font);
@@ -388,6 +493,7 @@ struct Viewer {
         fit = control(L"BUTTON", L"&Fit", WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, fit_id);
         map_control = control(L"BUTTON", L"Online &map", WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX | WS_DISABLED, map_id);
         flight_select = control(L"COMBOBOX", L"Trajectory", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, flight_id);
+        open_in = control(L"BUTTON", L"Open &in", WS_VISIBLE | WS_TABSTOP | BS_SPLITBUTTON | WS_DISABLED, open_in_id);
         info_title = control(L"STATIC", L"Flight overview", WS_VISIBLE);
         info = control(WC_LISTVIEWW, L"Flight overview", WS_VISIBLE | WS_TABSTOP | WS_BORDER |
                        LVS_REPORT | LVS_SINGLESEL | LVS_NOSORTHEADER);
@@ -665,11 +771,12 @@ struct Viewer {
         case WM_GETMINMAXINFO: {
             auto* limits = reinterpret_cast<MINMAXINFO*>(l);
             const auto monitor_dpi = GetDpiForWindow(hwnd);
-            limits->ptMinTrackSize = {MulDiv(590, monitor_dpi, 96), MulDiv(380, monitor_dpi, 96)};
+            limits->ptMinTrackSize = {MulDiv(690, monitor_dpi, 96), MulDiv(380, monitor_dpi, 96)};
             return 0;
         }
         case WM_COMMAND:
             if (LOWORD(w) == open_id) choose();
+            if (LOWORD(w) == open_in_id && HIWORD(w) == BN_CLICKED) show_open_in();
             if (LOWORD(w) == view_id && has_height()) {
                 spatial = !spatial;
                 SetWindowTextW(view, spatial ? L"Show &2D" : L"Show &3D");
@@ -679,6 +786,13 @@ struct Viewer {
             if (LOWORD(w) == map_id && HIWORD(w) == BN_CLICKED) toggle_map();
             if (LOWORD(w) == flight_id && HIWORD(w) == CBN_SELCHANGE) select_path();
             return 0;
+        case WM_NOTIFY:
+            if (const auto* header = reinterpret_cast<const NMHDR*>(l);
+                header->hwndFrom == open_in && header->code == BCN_DROPDOWN) {
+                show_open_in();
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, w, l);
         case WM_DROPFILES: {
             const auto drop = reinterpret_cast<HDROP>(w);
             const auto length = DragQueryFileW(drop, 0, nullptr, 0);

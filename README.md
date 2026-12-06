@@ -23,6 +23,8 @@ The installer preserves the default BIN application and icon. Windows associates
 - In Explorer, use **View → Show → Details pane** and select a flight log. The pane can show a small path on a grid, the logged MAVLink system ID and configured board serial, and other available flight details. In Details layout, use **More…** in the column menu to find the custom columns where Windows offers them.
 - Quick View opens with a fitted 2D trajectory. Drag to pan, scroll to zoom, and choose **Fit** to reset. Select **Show 3D** when relative altitude is available and right-drag to rotate or tilt. Green and red dots mark the start and end. Higher points use a warmer trace colour.
 - If the log records several complete flights, the trajectory selector can display one of them. The overview summarises the complete log.
+- After opening a log, use **Open in** to open the full log in **Mission Planner**, **MAVExplorer** (included with MAVProxy), or **PlotJuggler**. If Flight Viewer cannot find the installed tool, browse to its executable. **UAV LogViewer** opens in your browser, where you select the BIN file.
+- PlotJuggler requires a compatible ArduPilot BIN loader. In PlotJuggler 4, look for **Ardupilot BIN Loader** in **File → Marketplace**. For PlotJuggler 3, see the [ArduPilot DataFlash plugin](https://github.com/ArduPilot/plotjuggler-apbin-plugins).
 - Explorer reads up to **256 KiB per request**. It shows supported identity and time fields available in that prefix. Statistics requiring a complete scan appear in Explorer only when the entire intact log fits within the limit. Quick View scans the complete file.
 - Explorer thumbnails use up to **8 MiB** of the log and label incomplete paths as partial. Windows can cache those thumbnails as part of its normal Explorer operation.
 
@@ -45,8 +47,8 @@ cmake -S . -B build/native -G 'Visual Studio 17 2022' -A x64
 cmake --build build/native --config Release
 ctest --test-dir build/native -C Release --output-on-failure
 
-& (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe') /DAppVersion=0.2.3 packaging/FlightViewer.iss
-pwsh -File scripts/windows_smoke.ps1 -Version 0.2.3
+& (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe') /DAppVersion=0.2.4 packaging/FlightViewer.iss
+pwsh -File scripts/windows_smoke.ps1 -Version 0.2.4
 ```
 
 Replace the compiler path if Inno Setup was installed elsewhere. The portable executable is at `build/native/Release/FlightViewer.exe`. The installer goes into `artifacts`. The CMake project version is the release version. A pushed matching `vX.Y.Z` tag builds and tests the distribution, then publishes the installer, portable ZIP and SHA-256 checksums.
