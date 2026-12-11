@@ -1,5 +1,6 @@
 #include "dataflash.h"
 #include "tile_download.h"
+#include "trajectory_camera.h"
 
 #include <windows.h>
 #include <commctrl.h>
@@ -44,7 +45,6 @@ constexpr AnalysisTool analysis_tools[]{
 constexpr UINT web_viewer_item = ARRAYSIZE(analysis_tools) + 1;
 
 struct Close { void operator()(void* handle) const { CloseHandle(handle); } };
-struct ProjectedPoint { double x, y; };
 
 size_t read_file(void* file, std::span<uint8_t> out) {
     DWORD read = 0;
@@ -151,11 +151,11 @@ struct Viewer {
     RECT map_credit{};
     bool map_waiting = false, map_settled = false, thumbnail_requested = false;
     bool io_error = false, quiet = false;
-    bool spatial = false, rotate = false, dragging = false, fitting = true;
-    double zoom = 1, pan_x = 0, pan_y = 0;
-    float yaw = -0.62f, tilt = 0.69f;
-    double origin_x = 0, origin_y = 0, scale = 1;
-    float base_x = 0, base_y = 0, min_height = 0, max_height = 0;
+    bool spatial = false, fitting = true, recenter = true, drag_shift = false;
+    UINT drag_end = 0;
+    flight::TrajectoryCamera camera;
+    double zoom = 1, scale = 1;
+    float min_height = 0, max_height = 0;
     POINT mouse{};
     RECT canvas{};
     size_t path_begin = 0, path_end = 0;
@@ -261,7 +261,10 @@ struct Viewer {
             min_height = std::min(min_height, point.height);
             max_height = std::max(max_height, point.height);
         }
-        if (!has_height()) spatial = false;
+        if (spatial && !has_height()) {
+            spatial = false;
+            camera.reset(false);
+        }
         EnableWindow(view, has_height() && !path.empty());
         EnableWindow(fit, !path.empty());
         EnableWindow(map_control, log.path_origin && !path.empty() &&
@@ -334,8 +337,8 @@ struct Viewer {
 
     void reset_fit() {
         zoom = 1;
-        pan_x = pan_y = 0;
-        fitting = true;
+        camera.center = {};
+        fitting = recenter = true;
         InvalidateRect(hwnd, &canvas, FALSE);
     }
 
@@ -522,37 +525,30 @@ struct Viewer {
         }
     }
 
-    ProjectedPoint project(double east, double north, double h) const {
-        if (!spatial) return {east, -north};
-        const float sin_yaw = std::sin(yaw), cos_yaw = std::cos(yaw);
-        const double y = sin_yaw * east + cos_yaw * north;
-        return {cos_yaw * east - sin_yaw * north, -std::sin(tilt) * y - std::cos(tilt) * h};
-    }
-
-    ProjectedPoint project(const flight::Point& p) const {
-        return project(p.east - base_x, p.north - base_y, std::isfinite(p.height) ? p.height : 0.0f);
+    flight::CameraPoint project(const flight::Point& p) const {
+        return camera.project({p.east, p.north, std::isfinite(p.height) ? p.height : 0.0f});
     }
 
     void fit_camera(const D2D1_RECT_F& area) {
         const auto path = points();
         if (path.empty()) return;
-        base_x = path.front().east;
-        base_y = path.front().north;
-        auto first = project(path.front());
+        const auto first = project(path.front());
         double left = first.x, right = first.x, top = first.y, bottom = first.y;
+        double front = first.z, back = first.z;
         for (const auto& p : path) {
             const auto v = project(p);
             left = std::min(left, v.x);
             right = std::max(right, v.x);
             top = std::min(top, v.y);
             bottom = std::max(bottom, v.y);
+            front = std::min(front, v.z);
+            back = std::max(back, v.z);
         }
-        origin_x = (left + right) * 0.5f;
-        origin_y = (top + bottom) * 0.5f;
+        if (recenter) camera.move((left + right) * 0.5, (top + bottom) * 0.5, (front + back) * 0.5);
         scale = std::min((area.right - area.left - 74) / std::max(8.0, right - left),
                          (area.bottom - area.top - 90) / std::max(8.0, bottom - top));
         scale = std::max(1e-7, scale);
-        fitting = false;
+        fitting = recenter = false;
     }
 
     void label(const wchar_t* text, D2D1_RECT_F box, IDWriteTextFormat* format) {
@@ -560,15 +556,10 @@ struct Viewer {
                                       D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
 
-    template<class Screen>
-    bool draw_map(D2D1_RECT_F area, double ratio, double center_x, double center_y, const Screen& screen) {
+    std::optional<maps::Bounds> ground_bounds(D2D1_RECT_F area, double ratio, double center_x, double center_y) const {
+        if (!camera.ground_visible()) return std::nullopt;
         const auto ground = [&](float sx, float sy) {
-            const auto x = (sx - center_x) / ratio + origin_x;
-            const auto y = (sy - center_y) / ratio + origin_y;
-            if (!spatial) return std::pair{x + base_x, -y + base_y};
-            const auto north = -y / std::sin(tilt);
-            return std::pair{std::cos(yaw) * x + std::sin(yaw) * north + base_x,
-                             -std::sin(yaw) * x + std::cos(yaw) * north + base_y};
+            return camera.ground((sx - center_x) / ratio, (sy - center_y) / ratio);
         };
         const auto [first_x, first_y] = ground(area.left, area.top);
         maps::Bounds bounds{first_x, first_y, first_x, first_y};
@@ -578,16 +569,21 @@ struct Viewer {
             bounds.south = std::min(bounds.south, y);
             bounds.north = std::max(bounds.north, y);
         }
+        return bounds;
+    }
+
+    template<class Screen>
+    bool draw_map(D2D1_RECT_F area, double ratio, const std::optional<maps::Bounds>& bounds, const Screen& screen) {
         std::vector<maps::Tile> tiles;
-        for (int z = maps::zoom_at(*map_projection, ratio * dpi / 96); z >= 0 && tiles.empty(); --z) {
-            tiles = maps::cover(*map_projection, bounds, z, 48);
+        if (bounds) {
+            for (int z = maps::zoom_at(*map_projection, ratio * dpi / 96); z >= 0 && tiles.empty(); --z) {
+                tiles = maps::cover(*map_projection, *bounds, z, 48);
+            }
         }
         std::vector<maps::Key> visible;
         bool drawn = false;
         for (const auto& tile : tiles) {
-            const auto to_screen = [&](double east, double north) {
-                return screen(project(east - base_x, north - base_y, 0));
-            };
+            const auto to_screen = [&](double east, double north) { return screen(camera.project({east, north, 0})); };
             const auto [west, south, east, north] = tile.bounds;
             const auto tl = to_screen(west, north), tr = to_screen(east, north);
             const auto bl = to_screen(west, south), br = to_screen(east, south);
@@ -623,39 +619,42 @@ struct Viewer {
         }
         if (fitting) fit_camera(area);
         const double ratio = scale * zoom;
-        const double center_x = (area.left + area.right) * 0.5 + pan_x;
-        const double center_y = (area.top + area.bottom) * 0.5 + pan_y;
-        const auto screen = [&](ProjectedPoint p) {
+        const double center_x = (area.left + area.right) * 0.5;
+        const double center_y = (area.top + area.bottom) * 0.5;
+        const auto screen = [&](flight::CameraPoint p) {
             const auto to_float = [](double value) {
                 constexpr double limit = 1.0 / std::numeric_limits<float>::epsilon();
                 return static_cast<float>(std::clamp(value, -limit, limit));
             };
-            return Point2F(to_float(center_x + (p.x - origin_x) * ratio),
-                           to_float(center_y + (p.y - origin_y) * ratio));
+            return Point2F(to_float(center_x + p.x * ratio), to_float(center_y + p.y * ratio));
         };
 
         // Small, scale-dependent grid in the horizontal plane.
         const double target = 72 / ratio;
         const double power = std::pow(10.0, std::floor(std::log10(target)));
         const double step = (target / power > 5 ? 10 : target / power > 2 ? 5 : 2) * power;
-        const float tx = (area.left + area.right) * 0.5f;
-        const float ty = (area.top + area.bottom) * 0.5f;
-        const double span = 2 * std::max(area.right - area.left, area.bottom - area.top) / ratio;
-        const double x = (tx - center_x) / ratio + origin_x;
-        const double y = (ty - center_y) / ratio + origin_y;
-        const double north = spatial ? -y / std::sin(tilt) : -y;
-        const double east = spatial ? std::cos(yaw) * x + std::sin(yaw) * north : x;
-        const double n = spatial ? -std::sin(yaw) * x + std::cos(yaw) * north : north;
-        const double first_e = std::floor(east / step) * step;
-        const double first_n = std::floor(n / step) * step;
-        const auto count = static_cast<int>(std::min(96.0, std::ceil(span / step)));
-        brush->SetColor(ColorF(0xdbe5ec));
-        for (int i = -count; i <= count; ++i) {
-            const auto e = first_e + i * step, nn = first_n + i * step;
-            surface->DrawLine(screen(project(e, n - span, 0)), screen(project(e, n + span, 0)), brush.Get());
-            surface->DrawLine(screen(project(east - span, nn, 0)), screen(project(east + span, nn, 0)), brush.Get());
+        const auto bounds = ground_bounds(area, ratio, center_x, center_y);
+        if (bounds) {
+            const auto [west, south, east, north] = *bounds;
+            constexpr double max_lines = 96;
+            const double grid_step = step * std::max(1.0, std::ceil(std::max(east - west, north - south) / (max_lines * step)));
+            const double origin_e = path.front().east, origin_n = path.front().north;
+            const double first_e = origin_e + std::ceil((west - origin_e) / grid_step) * grid_step;
+            const double first_n = origin_n + std::ceil((south - origin_n) / grid_step) * grid_step;
+            const auto grid = [&](double e, double n) { return screen(camera.project({e, n, 0})); };
+            const auto columns = static_cast<int>(std::clamp(std::floor((east - first_e) / grid_step) + 1, 0.0, max_lines));
+            const auto rows = static_cast<int>(std::clamp(std::floor((north - first_n) / grid_step) + 1, 0.0, max_lines));
+            brush->SetColor(ColorF(0xdbe5ec));
+            for (int i = 0; i < columns; ++i) {
+                const double e = first_e + i * grid_step;
+                surface->DrawLine(grid(e, south), grid(e, north), brush.Get());
+            }
+            for (int i = 0; i < rows; ++i) {
+                const double n = first_n + i * grid_step;
+                surface->DrawLine(grid(west, n), grid(east, n), brush.Get());
+            }
         }
-        const bool map_drawn = map_projection && draw_map(area, ratio, center_x, center_y, screen);
+        const bool map_drawn = map_projection && draw_map(area, ratio, bounds, screen);
         auto previous = screen(project(path.front()));
         for (size_t i = 1; i < path.size(); ++i) {
             const auto& point = path[i];
@@ -693,9 +692,13 @@ struct Viewer {
         }
         const auto units = step >= 1000 ? std::format(L"{:g} km", step / 1000) : std::format(L"{:g} m", step);
         label(units.c_str(), RectF(sx, sy - 20, sx + 130, sy - 2), caption.Get());
-        const auto instructions = spatial ? L"Drag to pan  ·  Wheel to zoom  ·  Right-drag to rotate"
+        const auto instructions = spatial ? L"Drag to pan  ·  Wheel to zoom  ·  Right-drag to orbit"
                                           : L"North up  ·  Drag to pan  ·  Wheel to zoom";
         label(instructions, RectF(sx, area.top + 9, area.right - 8, area.top + 28), caption.Get());
+        if (spatial) {
+            label(L"Shift+drag to move up/down  ·  Shift+right-drag to roll",
+                  RectF(sx, area.top + 28, area.right - 8, area.top + 47), caption.Get());
+        }
         map_credit = {};
         if (map_drawn) {
             const auto box = RectF(std::max(area.left, area.right - 177), area.bottom - 22, area.right, area.bottom);
@@ -705,9 +708,10 @@ struct Viewer {
             label(maps::credit, RectF(box.left + 4, box.top + 3, box.right, box.bottom), caption.Get());
             const auto to_px = [&](float v) { return static_cast<LONG>(std::lround(v * dpi / 96)); };
             map_credit = {to_px(box.left), to_px(box.top), to_px(box.right), to_px(box.bottom)};
-        } else if (map_projection) {
+        } else if (map_projection && bounds) {
+            const float top = area.top + (spatial ? 47 : 28);
             label(map_settled || map_view.empty() ? L"Map background unavailable" : L"Loading map background…",
-                  RectF(sx, area.top + 28, area.right - 8, area.top + 48), caption.Get());
+                  RectF(sx, top, area.right - 8, top + 20), caption.Get());
         }
     }
 
@@ -779,10 +783,14 @@ struct Viewer {
             if (LOWORD(w) == open_in_id && HIWORD(w) == BN_CLICKED) show_open_in();
             if (LOWORD(w) == view_id && has_height()) {
                 spatial = !spatial;
+                camera.reset(spatial);
                 SetWindowTextW(view, spatial ? L"Show &2D" : L"Show &3D");
                 reset_fit();
             }
-            if (LOWORD(w) == fit_id) reset_fit();
+            if (LOWORD(w) == fit_id) {
+                camera.reset(spatial);
+                reset_fit();
+            }
             if (LOWORD(w) == map_id && HIWORD(w) == BN_CLICKED) toggle_map();
             if (LOWORD(w) == flight_id && HIWORD(w) == CBN_SELCHANGE) select_path();
             return 0;
@@ -808,57 +816,60 @@ struct Viewer {
         case load_finished: completed(); return 0;
         case maps::tiles_changed: accept_tiles(); return 0;
         case WM_TIMER:
-            if (w == map_timer && !dragging) request_tiles();
+            if (w == map_timer && !drag_end) request_tiles();
             return 0;
         case WM_PAINT: paint(); return 0;
         case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: {
+            if (drag_end) return 0;
             const POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
             if (msg == WM_LBUTTONDOWN && PtInRect(&map_credit, p)) {
                 ShellExecuteW(hwnd, L"open", maps::copyright_url, nullptr, nullptr, SW_SHOWNORMAL);
                 return 0;
             }
             if (PtInRect(&canvas, p) && !points().empty()) {
-                dragging = true;
-                rotate = spatial && msg == WM_RBUTTONDOWN;
+                drag_end = msg == WM_RBUTTONDOWN ? WM_RBUTTONUP : WM_LBUTTONUP;
+                drag_shift = spatial && (w & MK_SHIFT);
                 mouse = p;
                 SetCapture(hwnd);
             }
             return 0;
         }
         case WM_MOUSEMOVE:
-            if (dragging) {
+            if (drag_end) {
                 const POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
                 const float dx = dp(p.x - mouse.x), dy = dp(p.y - mouse.y);
-                if (rotate) {
-                    yaw = std::remainder(yaw + dx * 0.009f, 6.2831853f);
-                    tilt = std::clamp(tilt + dy * 0.008f, 0.20f, 1.45f);
+                const double ratio = scale * zoom;
+                if (spatial && drag_end == WM_RBUTTONUP) {
+                    if (drag_shift) camera.roll(dx * 0.009);
+                    else {
+                        camera.yaw(dx * 0.009);
+                        camera.pitch(dy * 0.008);
+                    }
+                } else if (drag_shift) {
+                    camera.center.z -= dy / ratio;
                 } else {
-                    pan_x += dx;
-                    pan_y += dy;
+                    camera.move(-dx / ratio, -dy / ratio);
                 }
                 mouse = p;
                 InvalidateRect(hwnd, &canvas, FALSE);
             }
             return 0;
-        case WM_LBUTTONUP: case WM_RBUTTONUP: if (dragging) ReleaseCapture(); return 0;
-        case WM_CAPTURECHANGED: dragging = false; return 0;
+        case WM_LBUTTONUP: case WM_RBUTTONUP: if (msg == drag_end) ReleaseCapture(); return 0;
+        case WM_CAPTURECHANGED: drag_end = 0; return 0;
         case WM_MOUSEWHEEL: {
             POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
             ScreenToClient(hwnd, &p);
             if (PtInRect(&canvas, p) && !points().empty()) {
                 const double factor = std::pow(1.2, GET_WHEEL_DELTA_WPARAM(w) / 120.0);
                 const double next = zoom * factor;
-                const float cx = dp((canvas.left + canvas.right) / 2);
-                const float cy = dp((canvas.top + canvas.bottom) / 2);
-                const double x = (dp(p.x) - cx - pan_x) * (1 - factor) + pan_x;
-                const double y = (dp(p.y) - cy - pan_y) * (1 - factor) + pan_y;
                 const double ratio = scale * next;
                 // Protect the renderer at the edges of its numeric range, independent of tile zoom.
-                if (ratio < std::numeric_limits<float>::min() || ratio > std::numeric_limits<float>::max() ||
-                    !std::isfinite(x) || !std::isfinite(y)) return 0;
+                if (ratio < std::numeric_limits<float>::min() || ratio > std::numeric_limits<float>::max()) return 0;
+                const auto offset = (factor - 1.0) / ratio;
+                const int dx = 2 * p.x - canvas.left - canvas.right;
+                const int dy = 2 * p.y - canvas.top - canvas.bottom;
+                camera.move(dp(dx) * 0.5 * offset, dp(dy) * 0.5 * offset);
                 zoom = next;
-                pan_x = x;
-                pan_y = y;
                 InvalidateRect(hwnd, &canvas, FALSE);
             }
             return 0;

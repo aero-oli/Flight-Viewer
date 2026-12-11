@@ -1,5 +1,6 @@
 #include "dataflash.h"
 #include "map_tiles.h"
+#include "trajectory_camera.h"
 
 #include <windows.h>
 #include "properties.h"
@@ -16,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <numbers>
 #include <random>
 #include <stdexcept>
 
@@ -196,6 +198,42 @@ void map_tests() {
     require(maps::cover(projection, {-1e6, -1e6, 1e6, 1e6}, 19, 48).empty(), "bounded tile viewport");
     require(maps::url({22, 17, 35}) == L"https://mt1.google.com/vt/lyrs=y&x=17&y=35&z=22", "Google Hybrid tile address");
     require(maps::zoom_at(projection, 1e9) == maps::max_tile_zoom, "overzoom uses the highest available tile level");
+}
+
+void camera_tests() {
+    constexpr auto quarter_turn = std::numbers::pi / 2;
+    constexpr CameraPoint east{1, 0, 0};
+    const auto close = [](double a, double b) { return std::abs(a - b) < 1e-9; };
+    TrajectoryCamera camera;
+    camera.yaw(quarter_turn);
+    require(close(camera.project(east).z, 1), "yaw turns the view horizontally");
+    camera.reset(false);
+    camera.pitch(quarter_turn);
+    require(close(camera.project({0, 0, 1}).y, 1), "pitch turns the view vertically");
+    require(!camera.ground_visible(), "edge-on ground has no tile footprint");
+    camera.pitch(quarter_turn);
+    require(camera.ground_visible(), "pitch continues through the horizon");
+    camera.reset(false);
+    camera.roll(quarter_turn);
+    require(close(camera.project(east).y, 1), "roll rotates the screen around the view axis");
+
+    camera.reset(true);
+    camera.yaw(0.4);
+    camera.pitch(0.3);
+    camera.roll(0.8);
+    const auto before = camera.project({120, -35, 28});
+    camera.move(7, -3);
+    const auto panned = camera.project({120, -35, 28});
+    require(close(panned.x, before.x - 7) && close(panned.y, before.y + 3), "pan follows the rolled view");
+    camera.center.z += 60;
+    require(!close(camera.project({120, -35, 28}).y, panned.y), "camera elevation moves the view");
+    for (const double pitch : {0.0, 0.9, 1.1}) {
+        camera.pitch(pitch);
+        require(camera.ground_visible(), "ground visible from both sides of the horizon");
+        const auto projected = camera.project({120, -35, 0});
+        const auto [e, n] = camera.ground(projected.x, projected.y);
+        require(close(e, 120) && close(n, -35), "terrain and trajectory use inverse coordinates after rotation and movement");
+    }
 }
 
 void handler_tests(const wchar_t* path, const Bytes& sample) {
@@ -392,8 +430,9 @@ int wmain(int argc, wchar_t** argv) {
             const auto sample = fixture();
             parser_tests(sample);
             map_tests();
+            camera_tests();
             handler_tests(argv[1], sample);
-            std::cout << "DataFlash and native Property Handler checks passed\n";
+            std::cout << "DataFlash, camera and native Property Handler checks passed\n";
         }
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
